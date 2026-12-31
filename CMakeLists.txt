@@ -120,6 +120,11 @@ if(GT3R_GLES)
   target_compile_definitions(gt3r_engine PUBLIC GT3R_GLES=1)
   target_include_directories(gt3r_engine SYSTEM PRIVATE ${GT3R_DIR}/third_party/khronos)
 endif()
+# Native float arithmetic for the races' PS2 floats: GT3R_EE_NATIVE, its option in the engine's Dependencies.cmake
+# (engine docs/dev/PHYSICS.md "Native floats").
+if(GT3R_EE_NATIVE)
+  target_compile_definitions(gt3r_engine PUBLIC GT3R_EE_NATIVE=1)
+endif()
 # VR headsets through OpenXR (the engine's src/xr; docs/VR.md): GT3R_XR (its option in the engine's Dependencies.cmake, which then
 # takes SDL's development branch with SDL_GPU's OpenXR support). Without it none of the VR code is compiled.
 if(GT3R_XR)
