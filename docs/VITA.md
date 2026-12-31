@@ -1,0 +1,179 @@
+# PlayStation Vita port: plan
+
+A port of GT4 Revisited to the PS Vita, built with [vitasdk](https://vitasdk.org/). The plan replaces SDL_GPU with a
+renderer written for libgxm, with steady 60 fps and no hitches as its goal. This page is the working plan: what has been
+measured, what has been decided, the stages, and the open questions. Update it as the work goes on.
+
+## The target
+
+| | PS Vita | Consequence |
+|---|---|---|
+| CPU | 4 × Cortex-A9; apps get 3 (`SCE_KERNEL_CPU_MASK_USER_0..2`); 333 MHz by default, 444 MHz with `scePowerSetArmClockFrequency` | The race step and the scene build each need a core of their own |
+| GPU | SGX543MP4+, tile-based, up to 222 MHz; 960 × 544 screen; 4x MSAA | Few, large draws. No compute shaders, no ray tracing |
+| Memory | About 330 MB of heap in extended mode (`ATTRIBUTE2=12`), 112 MiB CDRAM, 26 MiB physically contiguous | The desktop game holds about 510 MiB of RAM in a race (below) |
+| Textures | P4/P8 paletted, UBC1–5 (DXT), PVRTC, U8U8U8U8; linear, swizzled or tiled | Keep the PS2's paletted textures paletted |
+| Shaders | Cg compiled to GXP | Offline with `psp2cgc`; the outputs are committed |
+
+## Measured (2026-12-31, US 1.01, x86-64 desktop)
+
+- **Memory:** a six-car Nürburgring race held about 510 MiB of game RAM after loading, and the GPU about 175 MiB more
+  than at start-up (Vulkan, 4x MSAA, `--stats` and the log's memory lines).
+- **Race step:** six AI cars at Tsukuba (`gt4tool state-hash`) took 0.24 ms a step with exact `ee::F`.
+  - Scaling by the engine's GT3 figures (docs/dev/PHYSICS.md "Performance": 0.04 ms on an M-series Mac, 0.45 ms on a
+    Cortex-A55) gives an estimate of 8–14 ms a step on a 444 MHz A9, against a 16.7 ms frame. To be measured on the device.
+- **Native floats** (`GT3R_EE_NATIVE`, engine docs/dev/PHYSICS.md "Native floats"): the same race stepped about 2.8 times
+  faster.
+  - That points to roughly 3–5 ms a step on the Vita.
+  - Lap times stayed alike: within 0.17 s on the first lap with round toward zero, within 1.2 s rounding to nearest.
+
+## Decisions
+
+- **Renderer:** a renderer written for libgxm. It owns GXM and the display, and draws both 3D and 2D. SDL's Vita 2D
+  renderer cannot share GXM with it.
+- **Shaders:** Cg compiled offline with `psp2cgc` (under wine). Only the compiled `.gxp` files go in the repository.
+  Nothing is compiled at run time, so nothing stutters the way the desktop's first-use pipelines do.
+- **Physics:** native floats, with round toward zero set on the thread that steps the race. The Vita's VFP sets that per
+  thread in FPSCR, with flush-to-zero.
+  - The cost: no online races with other builds, and no shared replays with exact builds or the disc's demonstrations.
+    Replays recorded on the Vita play back on it.
+- **Testing:** a real Vita for every timing; Vita3K only for correctness. Its CPU timing means nothing, and it gets MSAA
+  resolves, depth formats and depth bias wrong (its `tools/autotests/expectations.txt`).
+- **Platform layer:** SDL3's Vita port for everything except drawing. That covers:
+  - the built-in controls as a gamepad;
+  - the front and back touch panels as two touch devices;
+  - the motion sensors for tilt;
+  - PS TV controllers;
+  - sound, threads, timers, files and the on-screen keyboard.
+
+  SDL's video subsystem is started for its touch and keyboard events, but no SDL renderer is made.
+- **Controls:** the handheld has no L2/R2/L3/R3 and no analog buttons. The default race layout uses those for throttle
+  and brake (the triggers), looking back (R3) and the driving line in the GT4 preset (R3). The menus, replays and photo
+  mode use them for *Find*, hiding the display, frame steps and the photo camera. The plan:
+  - throttle and brake on the right stick's vertical axis, keeping analog control;
+  - a Cross/Square preset beside it;
+  - L2/R2/L3/R3 on the rear panel's four corners, as the Vita's own PS1 emulator does;
+  - on a PS TV, SDL reports a DualShock's L2/R2 as digital, so throttle and brake stay on the stick there too.
+- **Discs:** the US and other retail discs first. The US Online Public Test and Spec II 1.10 go through the same engine,
+  formats and renderer, and get the same port.
+
+## Where the code goes
+
+The renderer is the shared engine's (`engine/gt3r/src/render`). GT3 Revisited and TT Revisited use it as well, so the
+Vita backend and the seam it needs go in the engine (AGENTS.md: engine changes in the engine repository).
+
+| Change | Repository | Kind |
+|---|---|---|
+| `GT3R_EE_NATIVE` | engine (+ GT4's CMake) | Upstreamable, off by default |
+| CMake options to drop curl, RetroAchievements, the mod browser, online, shader mods, VR, Discord, the benchmark's child process | engine + GT4 | Upstreamable |
+| The render seam: opaque `render::Texture`/`Target` handles in place of `SDL_GPUTexture*` in the public headers; the ~15 direct SDL_GPU sites behind the render API; the 2D layer routed so another backend can take it | engine + 6 GT4 files | Upstreamable, desktop unchanged |
+| The GXM backend (`render/gxm/`) | engine | Vita only, new files |
+| Platform code (`platform/vita*`), the toolchain, VPK packaging | engine + GT4 | Vita only, new files |
+| Hooks (`#if` lines, CMake branches) | both | Kept small: these are what conflict with upstream |
+
+### What the renderer has to replace
+
+- `GpuContext`, `View3D`, `GpuModel`, `CinemaPass`, `GammaPass`, `ScreenBatch`: about 22,000 lines and 50 shaders on
+  SDL_GPU. 14 of the shaders are compute: the ray tracing, the fluid spray, the particles.
+- **No interface layer.** Game code holds the concrete types: about 2,500 references in the race code (engine and GT4)
+  and about 1,500 in the app code. The Vita backend keeps that API, `DrawItem`, `DrawOptions` and `GpuModel`, and
+  implements it in its own way.
+  - The SDL_GPU types in the public headers become handles in the seam stage.
+- **`DrawOptions` has about 67 fields.** On the Vita, the capability checks that already turn them off on OpenGL ES
+  (`cinema_supported()` and the like) leave out the Cinema passes, ray tracing, shader mods, `high` depth of field and
+  the spray.
+- **2D** is about 1,000 SDL_Renderer calls in about 86 files: textures, `RenderGeometry`, render targets, blend and colour
+  modes. The calls are few in kind, so they can be routed the way `gpu_gles.*` routes SDL_GPU's.
+- **The scene model** (`scene/model.h`) is CPU-side and independent of the API. Its textures are RGBA8, so the decoders
+  that expand the GS's CLUT textures need a path that keeps the indices and the palette.
+- **The GS's look**, decided feature by feature:
+  - the 8-bit sums;
+  - the frame-buffer alpha and the stencil for the cars' reflections;
+  - clipping at the guard band on the CPU;
+  - the reflection cube;
+  - the wet road;
+  - the menus' cars drawn into their own targets.
+
+## Stages
+
+Each stage ends with something that runs on the device.
+
+0. **Feasibility.**
+   - The vitasdk CMake setup, and a headless race (`gt4r_engine` with a `state-hash`-like main) as a VPK.
+   - Time it on the device three ways: exact, native, native with round toward zero.
+   - A desktop memory census of a race (heaptrack or massif): where the 510 MiB goes.
+   - A GXM triangle with a `psp2cgc` shader on Vita3K and the device.
+   - *Exit:* a step time per variant on the device, a memory budget, a working shader toolchain.
+1. **The game without 3D.**
+   - The Vita build of `gt4r` with SDL3's Vita port and its 2D renderer. `App::gpu() == nullptr` is the existing 2D-only
+     mode.
+   - The platform hooks:
+     - the data folder under `ux0:data/`;
+     - choosing a disc without file windows;
+     - memory reporting;
+     - thread affinity;
+     - suspend and resume;
+     - the front and back touch panels.
+   - Menus, movies, sound and input on the device. Measure the MPEG-2 decoder and the voice mixer there.
+2. **The seam**, on desktop.
+   - Handles in place of SDL_GPU types, and the direct SDL_GPU sites behind the render API.
+   - A 2D layer that another backend can take.
+   - The desktop's pictures and tests are unchanged.
+3. **GXM core and 2D.**
+   - Own GXM and the display: fixed memory pools in CDRAM and main RAM, three buffers and a display queue on vsync, no
+     allocation in a frame.
+   - Route the 2D layer onto it. The menus are drawn by our renderer.
+4. **GXM 3D core.**
+   - `GpuModel` upload: paletted or compressed textures, a compact vertex format.
+   - Solid, blended and alpha-tested passes, with a small set of shader variants.
+   - Courses and cars in a race.
+5. **The race's features**, each with a budget in ms and MB:
+   - the cars' reflections;
+   - the wet road;
+   - mirrors;
+   - smoke and particles;
+   - the HUD;
+   - the menus' cars;
+   - replays.
+6. **60 fps that holds.**
+   - The race step on its own core, overlapped with building and submitting the frame.
+   - LOD and draw-distance tables, and limits on uploads per frame.
+   - If needed, a dynamic resolution inside fixed-size targets.
+   - *Exit:* frame times on the device with no misses across a set of races.
+
+GT3 Revisited can follow GT4 with its own Vita target once GT4 runs: a second app and package, and the GT3-only drawing
+(the prize scenes' sphere maps). TT Revisited has not been looked at.
+
+## Working on the fork
+
+- **Remotes:** `origin` is the fork (`robinei/GT4-revisited`, `robinei/GT3-revisited`), `upstream` the original
+  repositories. Both repositories work on a `vita` branch. `.gitmodules` uses a relative URL, so the fork's GT4 finds
+  the fork's engine.
+- **Pushing:** engine commits go first; the GT4 commit that points at them follows.
+- **Commits:**
+  - One concern each, building and passing the no-disc tests on desktop.
+  - Upstream's subject style.
+  - Upstreamable changes, Vita-only files and hooks into existing files are never mixed in one commit.
+
+## Tools
+
+- **vitasdk:** `/usr/local/vitasdk`, GCC 15.2. `vdpm` has `sdl3` 3.4.22, `zlib`, `zstd`, `curl`, `mbedtls`, `libpng` and
+  `freetype`. The toolchain file is `$VITASDK/share/vita.toolchain.cmake`.
+- **Vita3K:**
+  - `vita3k --firmware <PSVUPDAT.PUP>`, then the font package's PUP.
+  - `vita3k app.vpk` installs and runs.
+  - `vita3k -r <TITLEID> --frontend sdl` runs an installed app in a plain window.
+  - `vita3k -s file.gxp` decompiles a shader.
+- **On the device:** vitacompanion (FTP on port 1337, launch commands on 1338), `vita-parse-core` for crash dumps, ScePerf
+  for CPU counters, and GPU timestamps through notifications.
+
+## Open questions
+
+- The step's time on the device, and whether native floats bring it within a frame together with AI, collisions and the
+  scene build.
+- Where the memory goes, and which savings come first:
+  - paletted textures;
+  - no CPU copies of GPU data;
+  - the unpacked program;
+  - the unpack cache.
+- Which GS features each race scene keeps (stage 5).
+- Whether online races between Vitas are worth keeping. Native floats rule out play with other builds.
