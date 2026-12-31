@@ -296,5 +296,23 @@ if(GT4R_BUILD_TESTS AND NOT IOS)
   add_test(NAME unit COMMAND gt4r_tests -j auto) # (in a process per processor: tests/test_main.cpp)
 endif()
 
+# PlayStation Vita: the race step's benchmark (tools/vita_bench, docs/VITA.md stage 0), a VPK per float mode so both can
+# be installed at once. ATTRIBUTE2=12 asks for the extended memory its heap needs.
+if(VITA)
+  include(${VITASDK}/share/vita.cmake REQUIRED)
+  add_executable(gt4r_vita_bench tools/vita_bench/main.cpp)
+  target_link_libraries(gt4r_vita_bench PRIVATE gt4r_engine SceLibKernel_stub ScePower_stub)
+  if(GT3R_EE_NATIVE)
+    set(_bench_id GT4R00002)
+    set(_bench_name "GT4R bench native")
+  else()
+    set(_bench_id GT4R00001)
+    set(_bench_name "GT4R bench exact")
+  endif()
+  set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")
+  vita_create_self(gt4r_vita_bench.self gt4r_vita_bench)
+  vita_create_vpk(gt4r_vita_bench.vpk ${_bench_id} gt4r_vita_bench.self VERSION 00.01 NAME "${_bench_name}")
+endif()
+
 # Icon, app bundle and install rules for the release packages.
 include(cmake/Packaging.cmake)
