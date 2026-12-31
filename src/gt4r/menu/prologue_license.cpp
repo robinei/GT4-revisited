@@ -8,6 +8,7 @@
 #include "gt4r/menu/prologue_passcode.h"
 #include "gt4r/menu/runtime_internal.h"
 
+#include "base/civil_time.h"
 #include "disc/core_image.h"
 #include "gt4r/race/race_display.h"
 #include "gt4r/sim/program_prologue.h"
@@ -115,6 +116,8 @@ u64 clock_seconds() {
     std::tm tm = *std::localtime(&now);
 #if defined(_WIN32)
     const std::time_t local = _mkgmtime(&tm); // (Windows' name for timegm)
+#elif defined(__vita__)
+    const std::time_t local = std::time_t(gt3r::utc_seconds(tm)); // (no timegm)
 #else
     const std::time_t local = timegm(&tm);
 #endif

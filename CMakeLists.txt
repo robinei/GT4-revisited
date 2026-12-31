@@ -39,6 +39,12 @@ endif()
 if(APPLE)
   enable_language(OBJCXX)
 endif()
+# PlayStation Vita (vitasdk's toolchain file sets VITA; docs/VITA.md): the engine's settings, and no tools or tests.
+if(VITA)
+  include(${GT3R_DIR}/cmake/Vita.cmake)
+  set(GT4R_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+  set(GT4R_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+endif()
 # SDL3, zlib and libchdr, found or fetched the way GT3 Revisited does (iOS: always SDL built from source).
 include(${GT3R_DIR}/cmake/Dependencies.cmake)
 include(${GT3R_DIR}/cmake/RetroAchievements.cmake)
