@@ -62,12 +62,24 @@ void vita_log_clocks() {
 
 // Each frame: the system told once a second that the game is in use, so the screen stays on and the system awake through a
 // replay, a demonstration or a scripted run that no one touches (the screen turned off stops the display's vertical blanks,
-// which the frames wait for). The first frame starts the watchdog when GT4R_WATCHDOG asks for it.
+// which the frames wait for). The first frame starts the watchdog when GT4R_WATCHDOG asks for it, and sets round toward zero
+// on this thread, the one that steps the race (docs/VITA.md): the PS2's rounding, which native floats otherwise lack.
+// GT4R_FLOAT_ROUND=nearest keeps the system's rounding to nearest.
 void vita_frame() {
     static Uint64 last_tick = 0;
     static bool started = false;
     if (!started) {
         started = true;
+        const char* round = SDL_getenv("GT4R_FLOAT_ROUND");
+        if (!round || SDL_strcmp(round, "nearest") != 0) {
+            unsigned fpscr;
+            asm volatile("vmrs %0, fpscr" : "=r"(fpscr));
+            fpscr |= 3u << 22; // RMode: toward zero
+            asm volatile("vmsr fpscr, %0" : : "r"(fpscr));
+        }
+        unsigned fpscr;
+        asm volatile("vmrs %0, fpscr" : "=r"(fpscr));
+        LOG_INFO("Floats: FPSCR 0x%08x on the race's thread", fpscr);
         if (const char* w = SDL_getenv("GT4R_WATCHDOG"); w && std::atoi(w) > 0) {
             watchdog_seconds = std::atoi(w);
             const SceUID t = sceKernelCreateThread("gt4r_watchdog", watchdog, 0x10000100, 0x4000, 0, 0, nullptr);
