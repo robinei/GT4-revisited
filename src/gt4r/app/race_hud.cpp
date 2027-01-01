@@ -19,6 +19,7 @@
 #include "gt4r/save/codec.h"
 
 #include <optional>
+#include <unordered_map>
 
 #include <algorithm>
 #include <cmath>
@@ -255,7 +256,10 @@ struct RaceHud::Impl {
     }
     // A line of the display's text as Gran Turismo 4's text renderer lays it out (0x492978 a character, the pen's whole as its
     // width: 0x490A98, 0x491220), at the origin, its line's top at 0: x in canvas units, y in frame lines.
-    menu::TextLayout layout_line(const FontSpec& f, const std::string& s, float squeeze = 1) const {
+    // The answer is kept by the text and the style's fields that vary here (the display lays the same labels, places and
+    // laps out every frame: three allocations and the walk each time). It stands until the next layout_line, which may
+    // empty the store.
+    const menu::TextLayout& layout_line(const FontSpec& f, const std::string& s, float squeeze = 1) const {
         menu::TextStyle st;
         st.font = f.font;
         if (const auto it = spacing.find(f.font->name); it != spacing.end()) st.spacing = it->second;
@@ -263,8 +267,17 @@ struct RaceHud::Impl {
         st.kanji = kanji_face(f.font);
         st.one_line = true;
         st.align = gt3r::text::HAlign::Left, st.valign = gt3r::text::VAlign::Top;
-        return menu::layout_menu_text(s, st, 0, 0);
+        std::string& key = layout_key_; // (kept: its room is there from the frame before)
+        key.assign(s);
+        key.push_back('\0');
+        const auto put = [&key](const auto& v) { key.append(reinterpret_cast<const char*>(&v), sizeof v); };
+        put(st.font), put(st.spacing.wide_advance), put(st.spacing.pair), put(st.spacing.gt3), put(st.kanji), put(st.scale_x), put(st.scale_y);
+        if (const auto it = layouts_.find(key); it != layouts_.end()) return it->second;
+        if (layouts_.size() >= 256) layouts_.clear(); // (the clocks' texts change every frame)
+        return layouts_.emplace(key, menu::layout_menu_text(s, st, 0, 0)).first->second;
     }
+    mutable std::string layout_key_;
+    mutable std::unordered_map<std::string, menu::TextLayout> layouts_;
     float text_width(const FontSpec& f, const std::string& s) const { return f.font ? layout_line(f, s).width : 0; }
     // Text at a pen of the canvas, placed as the program places it (docs/formats/race_display.md "Where a text lands"): the
     // place goes through the display's projection onto the frame (race::text_start, 0x44DCC0 -> 0x44E1E0), the line starts at
@@ -279,7 +292,7 @@ struct RaceHud::Impl {
     float draw_text(const FontSpec& f, float x, float y, int flags, u32 color, float opacity, const std::string& s, float squeeze = 1,
                     float shadow = 0) {
         if (!f.font || s.empty() || opacity <= 0) return x;
-        const menu::TextLayout lay = layout_line(f, s, squeeze);
+        const menu::TextLayout& lay = layout_line(f, s, squeeze); // (no other layout_line below)
         const race::DisplayFrame fr = text_frame ? *text_frame : race::single_frame(game_area::side());
         const float across = float(fr.width) / (fr.right - fr.left), down = (fr.bottom - fr.top) / float(fr.height);
         int pen = flags & 15;
