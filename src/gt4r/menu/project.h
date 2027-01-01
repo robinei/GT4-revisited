@@ -36,6 +36,9 @@ public:
     Project(FileReader read, std::string name, std::string language);
 
     const std::string& name() const { return name_; }         // "boot"
+    // This project's number among those made in the run: none made later has it (a cache of what its fonts and pictures give
+    // stays its own, whatever address a later project takes).
+    u64 serial() const { return serial_; }
     const std::string& language() const { return language_; } // "US"
     const Widget& layout() const { return layout_; }          // the "Project" widget
     std::string module_name() const { return layout_.name(); } // "BootProject"
@@ -69,6 +72,8 @@ public:
     void unload_pack(const std::string& name);
 
 private:
+    static inline u64 made_ = 0;
+    u64 serial_ = ++made_;
     struct Pack {
         Bytes file;
         std::optional<ImagePack> pack;

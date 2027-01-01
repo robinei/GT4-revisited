@@ -180,7 +180,7 @@ public:
                                                       s.find('\n') == std::string::npos)
             s = abbreviated(std::move(s), st, g->w);
         st.align = gt3r::text::HAlign::Left, st.valign = gt3r::text::VAlign::Top;
-        const menu::TextLayout lay = menu::layout_menu_text(s, st, 0, 0);
+        const menu::TextLayout lay = lay_out(s, st, 0, 0);
         w = lay.width, h = lay.height;
         // adjustScale() makes the text's scale fit its face (text()): a box that packs the face asks for no more.
         if (const int adjust = int(d.number("adjust_scale")); adjust != 0 && geometry) {
@@ -708,7 +708,7 @@ private:
     }
     float width_of(const std::string& line, menu::TextStyle st) const {
         st.align = gt3r::text::HAlign::Left, st.valign = gt3r::text::VAlign::Top;
-        return menu::layout_menu_text(line, st, 0, 0).width;
+        return lay_out(line, st, 0, 0).width;
     }
     // abbreviate() (0x48F790): a text not narrower than `w` keeps as many letters as stay narrower with three dots, at most its
     // share w / width of them. It measures as a text of several lines does, half a space less than the pen's way.
@@ -862,9 +862,26 @@ private:
         for (size_t k = 0; k < after && cut > 0; ++k) cut = menu::utf8_before(s, cut);
         // Where the next letter's pen is.
         st.align = gt3r::text::HAlign::Left, st.valign = gt3r::text::VAlign::Top;
-        const menu::TextLayout next = menu::layout_menu_text(s.substr(0, cut) + "M", st, 0, 0), alone = menu::layout_menu_text("M", st, 0, 0);
+        const menu::TextLayout next = lay_out(s.substr(0, cut) + "M", st, 0, 0), alone = lay_out("M", st, 0, 0);
         const float pen = next.glyphs.empty() || alone.glyphs.empty() ? 0.0f : next.glyphs.back().x - alone.glyphs[0].x;
         fill({anchor + (x + pen - anchor) * widen, y, 4, line}, {Rgba{color.r, color.g, color.b, u8(color.a / 2)}}, opacity, false);
+    }
+
+    // layout_menu_text's answer, kept: the pages lay the same texts out every frame (their fitting several times over), which
+    // took most of a menu frame's drawing on the Vita. By the project whose fonts they are (Project::serial), the text and every
+    // field of the style.
+    menu::TextLayout lay_out(std::string_view text, const menu::TextStyle& st, float x, float y) const {
+        std::string key(text);
+        key.push_back('\0');
+        const auto put = [&key](const auto& v) { key.append(reinterpret_cast<const char*>(&v), sizeof v); };
+        put(project_ ? project_->serial() : u64(0)); // (the fonts are the project's)
+        put(st.font), put(st.spacing.wide_advance), put(st.spacing.pair), put(st.spacing.gt3), put(st.gaiji), put(st.kanji);
+        put(st.scale_x), put(st.scale_y), put(st.align), put(st.valign), put(st.justify_width), put(st.one_line), put(st.last_by_width);
+        for (const menu::TextColor& c : st.button_colors) put(c.r), put(c.g), put(c.b), put(c.a);
+        put(st.color.r), put(st.color.g), put(st.color.b), put(st.color.a), put(x), put(y);
+        if (const auto it = layouts_.find(key); it != layouts_.end()) return it->second;
+        if (layouts_.size() >= 1024) layouts_.clear();
+        return layouts_.emplace(std::move(key), menu::layout_menu_text(text, st, x, y)).first->second;
     }
 
     // `id`: the live face (a tool tip's motion is kept by it).
@@ -897,7 +914,7 @@ private:
                 // (0x2455C0: each axis by itself, where the text passes the face; the width is the widest line's.)
                 menu::TextStyle plain = st;
                 plain.align = gt3r::text::HAlign::Left, plain.valign = gt3r::text::VAlign::Top;
-                const menu::TextLayout size = menu::layout_menu_text(s, plain, 0, 0);
+                const menu::TextLayout size = lay_out(s, plain, 0, 0);
                 if ((adjust & 1) && size.width > at.w) st.scale_x *= at.w / size.width;
                 if ((adjust & 2) && size.height > at.h && at.h > 0) st.scale_y *= at.h / size.height;
             } else if (w.number("abbreviate") != 0 && s.find('\n') == std::string::npos) s = abbreviated(std::move(s), st, at.w);
@@ -944,7 +961,7 @@ private:
         // An input's line longer than the face runs on to the left, with 16 kept for the caret after it.
         if (input && at.w > 0)
             if (const float over = width_of(s, st) + 16 - at.w; over > 0) x -= over, tip_clip = menu::cut(clip, bounds(at));
-        const menu::TextLayout lay = menu::layout_menu_text(s, st, x, y);
+        const menu::TextLayout lay = lay_out(s, st, x, y);
 
         // A pass of the glyphs; `shadow`: all in one colour, offset. A font drawn narrow for a 16:9 TV widens the line about where
         // its alignment holds it (picture_shape.h).
@@ -1165,6 +1182,7 @@ private:
     };
     std::unordered_map<const LiveWidget*, Measured> measured_; // by the live text face
     menu::Project* project_ = nullptr;
+    mutable std::unordered_map<std::string, menu::TextLayout> layouts_; // (lay_out)
     SDL_Renderer* r_;
     KanjiCells kanji_cells_; // the double-byte fonts' cells
     std::vector<gt3r::text::FontFile> files_;
