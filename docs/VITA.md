@@ -281,7 +281,14 @@ From a survey of what GT4 uses of the renderer (`render/` as called from `src/gt
 - The CPU, bus and GPU run at 444, 222 and 222 MHz (166 the GPU crossbar), set at start-up.
 - Vita3K: turn `disable-surface-sync` off in its `config.yml`. Then the environment cube reflects in place (no
   `GT3R_GXM_CUBE_COPY`) and `--shot <ux0:path> --shot-frame N` saves the frame exactly, matching the desktop's frame N.
-- On the device (2027-01-01): the environment cube reflects correctly; the frame rate is far below 60.
+- On the device (2027-01-01): the environment cube reflects correctly; the frame rate is far below 60. That build ran
+  at the default clocks, and its log showed the controls taking 5 ms every frame, in menus too. Each binding read its
+  pad through SDL, taking SDL's joystick lock every time; the pads are now read once a frame (0.68 ms to 0.07 in
+  Vita3K).
+- A whole-screen 3D view is drawn at the screen's own 960 x 544 and composited pixel for pixel; the 2D (480 lines)
+  keeps its aspect over it, scaled to fit.
+- The log has a `Frames:` line every ten seconds on the Vita: the frame's phases as means (input, update with the
+  race steps, render with scene setup and draw, present). Elsewhere `GT4R_FRAME_LOG=1` turns it on.
 - Not yet on the Vita: gamma, the photo modes' accumulation.
 
 ## To confirm on the device
@@ -302,6 +309,9 @@ What Vita3K cannot settle, to check on a real Vita (and strike off here):
   so cut-outs keep their edges (dark fringes round the tyres otherwise): check the tyres and fences at a distance.
 - **Photos.** `read_picture` reads the view's target after the GPU finishes: save a photo from the photo mode.
 - **The rounding mode** (assumed to pass: stage 0).
+- **Input's cost.** The `Frames:` lines' `input` should be well under a millisecond now (5.2 ms before).
+- **Where the race frame goes.** The `Frames:` lines in a race at 444 MHz: update (race steps), scene setup and draw
+  (CPU), and present (waiting on the GPU or the display) say which side to work on.
 
 ## Working on the fork
 
