@@ -314,6 +314,10 @@ if(VITA)
     gt4r_vita_app(gt4r_vita_bench GT4R00001 "GT4R bench exact" tools/vita_bench/main.cpp)
   endif()
   gt4r_vita_app(gt4r_vita_gxm_test GT4R00003 "GT4R GXM test" tools/vita_gxm_test/main.cpp)
+  # The game (its heap and stack: src/gt4r/app/vita_params.cpp).
+  target_link_libraries(gt4r PRIVATE SceLibKernel_stub ScePower_stub)
+  vita_create_self(gt4r.self gt4r)
+  vita_create_vpk(gt4r.vpk GT4R00000 gt4r.self VERSION 00.01 NAME "GT4 Revisited")
 endif()
 
 # Icon, app bundle and install rules for the release packages.
