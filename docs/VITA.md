@@ -262,8 +262,14 @@ From a survey of what GT4 uses of the renderer (`render/` as called from `src/gt
 - The car reflections: the environment cube's six faces, GT4's own reflection scenery (its low-detail set, 200 m, no
   fog or cars), are drawn each frame before the view and sampled in the same frame.
 - psp2cgc compiles a swizzled scalar (`(1.0 / 2.0).xxx`) to zero: write `float3(k, k, k)` in the Cg.
-- Not yet on the Vita: the guard band's clipped pieces, off-screen renders (mirrors, menu stages), blur, gamma, the
-  photo modes.
+- The guard band clips as on the desktop: the CPU finds the pieces (`find_clipped`, shared with the desktop) into the
+  frame's ring memory, and a Cg port of model.vert's `CLIPPED` draws them.
+- Off-screen renders (the wet road's and the road reflection's buffers), the menu car stage's blur (a resample
+  program) and the race's screen overlay (glare, lamp glows, weather: the 2D renderer over the view, not under the
+  post grade) are drawn.
+- The GXM calls only write the context's ring buffers: the GPU runs each scene later, in the order they were begun, so
+  a later scene may sample what an earlier one drew without waiting.
+- Not yet on the Vita: gamma, reading the picture back (photos), the photo modes' accumulation.
 
 ## To confirm on the device
 
@@ -281,6 +287,10 @@ What Vita3K cannot settle, to check on a real Vita (and strike off here):
   device's figures (`Memory:` lines) and check threads still start in a race.
 - **Frame time.** A race's frame, with the six env cube faces drawn every frame, against 16.7 ms. Merging the car
   reflection pass into the diffuse one waits for this (only if the need shows).
+- **The guard band's CPU time.** Finding the clipped pieces runs on the main thread each frame (the first race frame's
+  draw took 40 ms against 23 without it in Vita3K, which is no measure): time it in a race.
+- **Palette edges.** Mip levels are quantized to the level-0 palette with alpha weighing 16 times a colour channel,
+  so cut-outs keep their edges (dark fringes round the tyres otherwise): check the tyres and fences at a distance.
 - **The rounding mode** (assumed to pass: stage 0).
 
 ## Working on the fork
