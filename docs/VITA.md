@@ -137,7 +137,7 @@ Each stage ends with something that runs on the device.
 6. **60 fps that holds.**
    - The race step on its own core, overlapped with building and submitting the frame.
    - LOD and draw-distance tables, and limits on uploads per frame.
-   - If needed, a dynamic resolution inside fixed-size targets.
+   - Always the native 960 × 544, drawn straight into the display buffers: no scaling, no dynamic resolution.
    - *Exit:* frame times on the device with no misses across a set of races.
 
 GT3 Revisited can follow GT4 with its own Vita target once GT4 runs: a second app and package, and the GT3-only drawing
@@ -158,6 +158,44 @@ GT3 Revisited can follow GT4 with its own Vita target once GT4 runs: a second ap
 - The Vita's default FPSCR is `0x03000011`: flush-to-zero and default NaN already on, rounding to nearest.
 - Vita3K cannot test round toward zero: after a call into an emulated module the arithmetic rounds to nearest again,
   though FPSCR still reads otherwise. On the device the two native runs should end on different hashes.
+
+## Memory census (2027-01-01, desktop, six-car Nürburgring race at 960 × 544)
+
+Measured with heaptrack on a RelWithDebInfo build, with `/proc` smaps and `mallinfo2` beside it. Most of the
+desktop's 510 MiB is not live: glibc keeps what loading freed (`malloc_trim` takes the process from 465 to 282 MiB).
+
+- **Live in the race: 214 MiB**, flat once loaded. **The load peak: 357 MiB**, as the course uploads, above the Vita's
+  ~330 MB. The peak is what has to fit first.
+- The live heap's largest parts:
+
+  | MiB | What | Where | On the Vita |
+  |---|---|---|---|
+  | 68 | The occluder's ray tree over every opaque triangle (sun glare, lamp glows) | `race/occluder.cpp` | A coarse subset, or GPU visibility queries |
+  | 46 | A CPU copy of the course's vertex and index buffers, kept for guard-band clipping | `render/gpu_model.cpp` (`keep`) | Positions only (−27), or none if clipping reads the buffer in main memory |
+  | 11 | The course file, whole | `course_scene.cpp` | Sections read as needed |
+  | 10 | The race music's ADPCM piece, whole | `audio/stream_voices.cpp` | Streamed through a ring |
+  | 9 | The disc's file index | `disc/disc.cpp` | Compacted |
+  | 9 | The road surface, built twice (simulation and sound) | `sim::RoadGround` | Built once, shared |
+  | 7 | The road (runway), three copies | `formats/course/runway.cpp` | Shared |
+  | 6 | The unpacked program | `CoreImage::decode` | Freed once its tables are read |
+  | 5 | Menu fonts as RGBA8 | `menu::read_fonts` | Kept 4-bit |
+
+- The peak holds the course in four forms at once (file, GTM1, scene model 49, flattened buffers 48) plus a staging
+  vector of 76 MiB that doubles as it grows, and paletted textures expanded to RGBA8 with mips (about 91 MiB).
+  - Writing uploads straight into GPU memory (−76), keeping textures paletted (−65 to −75) and freeing each scene model
+    once flattened (−35 to −45) put the peak at roughly 160–190 MiB; the live items above then take the race to about
+    100 MiB.
+- Textures are not kept on the CPU after upload (apart from the fonts).
+- The GPU side grows by 173 MiB on desktop (RGBA8 textures, 36-byte vertices, 4x MSAA targets at the desktop's size).
+  A pre-lit 20-byte vertex, 16-bit indices and paletted textures shrink it to a fraction.
+
+## Stage 1 so far (2027-01-01)
+
+- The whole game builds as `gt4r.vpk` (title GT4R00000) and runs in Vita3K in its 2D mode on SDL's Vita renderer:
+  the launcher lists the images in `ux0:data/gt4r/` (no file windows on the Vita), the disc opens, and GT4's own screens
+  and sound run. `-Z "--visible, --keys, wait120,cross"` scripts it in Vita3K.
+- PlayStation glyphs for the Vita's buttons; `popen` fails cleanly.
+- Still to do: memory reporting, thread affinity, suspend and resume, the touch panels, the control layout.
 
 ## Working on the fork
 
