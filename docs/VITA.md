@@ -207,6 +207,45 @@ desktop's 510 MiB is not live: glibc keeps what loading freed (`malloc_trim` tak
 - PlayStation glyphs for the Vita's buttons; `popen` fails cleanly.
 - Still to do: memory reporting, thread affinity, suspend and resume, the touch panels, the control layout.
 
+## The native 3D: design (2027-01-01)
+
+From a survey of what GT4 uses of the renderer (`render/` as called from `src/gt4r` and the engine's race modules).
+
+- **The surface is small.** `View3D` (`draw`, `draw_to`, `blur_to`, `render_env_cube`, `render_offscreen`, batches,
+  stats, the photo accumulation), `GpuContext` (device, 2D renderer, render scale, MSAA and settings queries,
+  `Uploader`, `wrap_texture`), `GpuModel` (built from a `scene::Model`, or prepared on a thread and finished in steps;
+  vertex, geometry and palette updates) and `ScreenBatch`, `GammaPass`.
+- **Same headers, the Vita's own implementations.** On the Vita, CMake builds `render/gxm/*_gxm.cpp` in place of
+  `gpu_context.cpp`, `gpu_model.cpp`, `view3d.cpp`, `gamma_pass.cpp` and the desktop-only passes (Cinema, ray tracing,
+  mod shaders, OpenGL ES). The classes keep their public API; each gets one hook, `struct Native;
+  std::unique_ptr<Native> native_;`, for the Vita's state, and the desktop's private members sit unused there.
+  - The code in those files that is not about the GPU (culling, LOD choice, pass classification, the planning in
+    `View3D::encode`, model preparation) moves to shared files, so the GS's behaviour is one body of code. Only about 20
+    calls in `encode` are SDL_GPU: the Vita's `encode` makes the same decisions and issues GXM calls.
+  - `SDL_GPUTexture*` and the other SDL_GPU pointers in the headers stay as opaque handles: the Vita's objects behind
+    them are its own. (A rename to `render::` types can come later; it changes nothing at run time.)
+- **The app's own SDL_GPU calls** (menu car stages, face targets, gap icons, batches, `SDL_WaitForGPUIdle`: about 10
+  sites in `src/gt4r/app`) go through `GpuContext` helpers: `create_target`, `release_texture`, a batch begun and
+  submitted. Desktop behaviour unchanged; upstreamable.
+- **3D onto the 2D layer:** `wrap_texture` gives a `Renderer2D` texture over the GXM target's memory, so
+  `View3D::composite`'s `SDL_RenderTexture` draws it. One device: `GpuContext::renderer2d()` is the GXM 2D renderer.
+- **The tier:** the Vita's `GpuContext` reports what it has: no Cinema, no HDR, no half samples, no off-screen
+  particles, no mod shaders, stencil yes. Every existing gate then leaves those out.
+- **The Vita's data:**
+  - Vertices: position `float3`, normal `s8x4` (lit models only), UV `half2`, colour `u8x4`: 20 to 24 bytes, not 36.
+    16-bit indices per mesh. Written once into GPU-visible memory, no staging.
+  - Textures: first the existing block compression (GXM samples BC1/BC2/BC3), then the GS's own CLUT textures kept as
+    P4/P8 with their palette (the decoders keep the indices; CLUT animation becomes a palette write).
+  - No CPU copies of GPU data: the guard band's positions are the one copy kept (as `keep_geometry` asks), as positions.
+- **Shaders:** Cg written for the Vita, with uniforms laid out for it, a few variants (unlit, GT lighting, environment
+  map, alpha test), not ports of `model.vert`/`model.frag`'s desktop variants.
+- **Order of work:**
+  1. Desktop: the `GpuContext` helpers for the app's SDL_GPU sites; the shared code moved out of the four files; the
+     `native_` hooks. Pictures and tests unchanged.
+  2. Vita: `GpuContext` and `GpuModel` on the GXM device; `View3D::draw` for opaque and blended passes, fog, GT
+     lighting; a course in a race. Then the car reflections (stencil), the wet road, mirrors, env cube.
+  3. Replay and photo effects (depth of field, haze, vignette, accumulation) last, each with its budget.
+
 ## Working on the fork
 
 - **Remotes:** `origin` is the fork (`robinei/GT4-revisited`, `robinei/GT3-revisited`), `upstream` the original
