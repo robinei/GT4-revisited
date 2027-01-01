@@ -733,7 +733,7 @@ bool MenuCars::draw_backdrops(const std::vector<render::DrawItem>& backdrops, co
     // The soft focus: the backdrops drawn into a picture of their own, box-downsampled to 320 x 224 and blurred there
     // across and then down (7 taps, Gaussian sigma 2.5 pixels), all in GPU passes. The sharp picture is the page's size
     // with MSAA; with [video] menu_car_stage smaller (automatic: on phones and tablets) at most 640 x 480, one sample.
-    const bool smaller = settings::smaller_menu_car_stage(app_.video().menu_car_stage, gt3r::platform::is_mobile());
+    const bool smaller = settings::smaller_menu_car_stage(app_.video().menu_car_stage, gt3r::platform::light_defaults());
     constexpr int kW = 320, kH = 224;
     const int rw = std::max(1, int(page_rect.w + 0.5f));
     const int rh = std::max(1, int(page_rect.h + 0.5f));
@@ -1175,7 +1175,7 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
                 px = std::max(lr.w / float(lw), 1.0f), py = std::max(lr.h / float(lh), 1.0f);
         }
         // With [video] menu_car_stage smaller (automatic: on phones and tablets) at most 640 x 480, one sample.
-        const bool smaller = settings::smaller_menu_car_stage(app_.video().menu_car_stage, gt3r::platform::is_mobile());
+        const bool smaller = settings::smaller_menu_car_stage(app_.video().menu_car_stage, gt3r::platform::light_defaults());
         const int rw = std::max(1, int(page_rect.w / page_scale_ * px + 0.5f));
         const int rh = std::max(1, int(page_rect.h / page_scale_ * py + 0.5f));
         const int tw = smaller ? std::min(rw, 640) : rw;
@@ -1281,7 +1281,7 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
         // occludes its shadow cleanly while fading in and never switches shadow methods mid-fade.
         constexpr int kShadowW = 640, kShadowH = 480;
         bool shadow_drawn = false;
-        if (settings::smaller_menu_car_stage(app_.video().menu_car_stage, gt3r::platform::is_mobile()) &&
+        if (settings::smaller_menu_car_stage(app_.video().menu_car_stage, gt3r::platform::light_defaults()) &&
             !shadow_items_.empty() && ensure_target(shadow_target_, kShadowW, kShadowH, false)) {
             if (!shadow_view_) shadow_view_ = std::make_unique<render::View3D>(*app_.gpu());
             if (!shadow_quad_) {

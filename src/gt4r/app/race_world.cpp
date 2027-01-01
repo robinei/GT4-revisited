@@ -685,7 +685,7 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup, RaceParts kept) : app_(a
     // A mod course's weather (none for the disc's courses: nothing loaded, drawn or played).
     if (app.db()) m.weather = app.db()->course_weather(setup.course);
     if (m.weather.any()) {
-        m.weather_level = gt3r::render::weather_effects_level(app.video().weather_effects, gt3r::platform::is_mobile());
+        m.weather_level = gt3r::render::weather_effects_level(app.video().weather_effects, gt3r::platform::light_defaults());
         m.lightning = gt3r::race::LightningSchedule(gt3r::race::weather_seed(setup.course));
         if (m.weather_on() && m.weather.rain > 0)
             m.rain.load(gpu, m.weather_level == gt3r::render::WeatherEffects::Full ? gt3r::race::Rain::kFull : gt3r::race::Rain::kReduced);
@@ -2392,7 +2392,7 @@ render::DrawOptions draw_options(const race::CourseScene& course, float far, boo
     // The guard band's near plane is the projection's: the screen's 0.1 m (render() sets the camera's own).
     o.guard_near = race::kScreenNear;
     if (gt4_lights) race::use_gt4_light_model(o); // (Prologue's renderer keeps the shared one's)
-    if (gt3r::platform::is_mobile()) o.spin_copy_gap = 3.0f; // (showroom wheels: half the turned copies)
+    if (gt3r::platform::light_defaults()) o.spin_copy_gap = 3.0f; // (showroom wheels: half the turned copies)
     for (int i = 0; i < 3; ++i) o.clear[i] = 0;
     if (env.has_env) {
         // The course's fog: visibility = b + (1 - b) min(1, A / z) toward the fog color.

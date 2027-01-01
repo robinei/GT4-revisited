@@ -20,17 +20,17 @@
 //   texture_compression = off ; on: GPU block-compress large (>= 512x512) static model textures (BC7 / ASTC 4x4 / BC3)
 //   render_scale = auto      ; auto | 0.5 .. 4.0, the 3D views' size beside the screen's
 //   dynamic_resolution = off ; on: lowered to keep the frame rate (phones and tablets: on)
-//   smoke_picture = auto     ; auto (phones and tablets: smaller) | full | smaller (Tire smoke quality): the tire smoke on the
+//   smoke_picture = auto     ; auto (phones, tablets and the Vita: smaller) | full | smaller (Tire smoke quality): the tire smoke on the
 //                            ; courses whose data divides its picture (course::smoke_picture_division), at the view's size or a
 //                            ; quarter of its width and height
-//   menu_car_stage = auto    ; auto (phones and tablets: smaller) | full | smaller (Menu car reflections): the car pages' floor
+//   menu_car_stage = auto    ; auto (phones, tablets and the Vita: smaller) | full | smaller (Menu car reflections): the car pages' floor
 //                            ; reflection, stage shadow and Arcade backdrop at the page's size with MSAA, or at most 640x480, one sample
-//   car_reflection_method = auto ; auto (phones and tablets: triangle) | pixel | triangle: the cars' reflections weighted by
+//   car_reflection_method = auto ; auto (phones, tablets and the Vita: triangle) | pixel | triangle: the cars' reflections weighted by
 //                            ; the frame alpha per pixel (a stencil) or per triangle (render/car_reflections.h)
-//   scenery_sort = auto      ; auto (phones and tablets: on) | on | off (Scenery draw order): the color pass draws runs of solid
+//   scenery_sort = auto      ; auto (phones, tablets and the Vita: on) | on | off (Scenery draw order): the color pass draws runs of solid
 //                            ; scenery grouped (surfaces without cutouts first, then by model, pipeline and texture) or in the
 //                            ; model's order (render/video_settings.h)
-//   weather_effects = auto   ; auto (phones and tablets: reduced) | full | reduced | off (Weather effects): a mod course's
+//   weather_effects = auto   ; auto (phones, tablets and the Vita: reduced) | full | reduced | off (Weather effects): a mod course's
 //                            ; rain, lightning and storm light (the shared engine's race/weather.h); from the next race
 //   gamma = 1.00             ; 0.50 .. 2.00, above 1 lighter
 //   menu_models = screen     ; screen (the 3D resolution, render_scale) | console (640x448): the cars and prizes in the menus
@@ -40,7 +40,7 @@
 //   car_detail = auto        ; auto (the performance benchmark's, else original) | original: the game's | high: more than that while the frame rate holds | full: every car's nearest model
 //   generate_mod_lods = off  ; on: auto-generate LOD 1/2 for single-LOD high-poly .glb mod cars when car_detail is original or high
 //   draw_distance = original ; original: the game's visibility lists and far plane | unlimited: full course scenery (proxies filtered)
-//   showroom_wheels = on     ; on: cars up close in races get the car menus' rims and tires (phones and tablets: off)
+//   showroom_wheels = on     ; on: cars up close in races get the car menus' rims and tires (phones, tablets and the Vita: off)
 
 #include "platform/aspect.h"
 #include "render/car_reflections.h"
@@ -106,7 +106,7 @@ struct Video {
     bool quick_loading = true; // the loading pages: quick (a short dip to black) or the original's
     // Race cars' nearest wheels and tires are their showroom models' (race::CarVisual::Options::showroom_car), read as a race
     // loads; off: the race models' (a picture on a disc for the rim).
-    bool showroom_wheels = !gt3r::platform::is_mobile();
+    bool showroom_wheels = !gt3r::platform::light_defaults();
     std::optional<CarDetail> car_detail; // none: automatic (App::car_detail; taken at each picture)
     bool generate_mod_lods = false; // (auto-generate LOD 1/2 for single-LOD high-poly .glb mod cars; taken as a race loads)
     DrawDistance draw_distance = DrawDistance::Original; // (taken at each picture)

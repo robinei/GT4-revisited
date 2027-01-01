@@ -432,7 +432,7 @@ private:
         const int in_use = app.gpu() ? app.gpu()->msaa() : app.msaa();
         const auto level_name = [](int n) { return n > 1 ? std::to_string(n) + "x MSAA" : std::string("None"); };
         // (Automatic names the level it draws: one the GPU lacks is the next lower, 2x is 4x: GpuContext::set_msaa)
-        int automatic_msaa = std::atoi(app.automatic_value("msaa", std::to_string(gt3r::platform::default_msaa(gt3r::platform::is_mobile()))).c_str());
+        int automatic_msaa = std::atoi(app.automatic_value("msaa", std::to_string(gt3r::platform::default_msaa(gt3r::platform::light_defaults()))).c_str());
         const auto offers = [&levels](int n) { return std::find(levels.begin(), levels.end(), n) != levels.end(); };
         if (automatic_msaa == 2 && !offers(2) && offers(4)) automatic_msaa = 4;
         std::vector<std::string> names{""};
@@ -471,7 +471,7 @@ private:
         rows_.choice("Dynamic resolution", {"Never lowered", lowered}, v.dynamic_resolution, [set](size_t i) { set([&](auto& n) { n.dynamic_resolution = i == 1; }); }).enabled = app.gpu() != nullptr;
         // The tire smoke on the courses whose data divides its picture: at the view's size (Full), or a quarter of its width and
         // height (Reduced).
-        const bool smoke_smaller = app.automatic_value("smoke_picture", settings::smaller_smoke(settings::SmokePicture::Automatic, gt3r::platform::is_mobile()) ? "smaller" : "full") == "smaller";
+        const bool smoke_smaller = app.automatic_value("smoke_picture", settings::smaller_smoke(settings::SmokePicture::Automatic, gt3r::platform::light_defaults()) ? "smaller" : "full") == "smaller";
         const std::string smoke_auto = smoke_smaller ? "Automatic (Reduced)" : "Automatic (Full)";
         rows_.choice("Tire smoke quality", {smoke_auto, "Full", "Reduced"}, size_t(v.smoke_picture),
                      [set](size_t i) { set([&](auto& n) { n.smoke_picture = settings::SmokePicture(i); }); })
@@ -479,7 +479,7 @@ private:
         // The cars' reflections weighted per pixel or per triangle (render/car_reflections.h): the Automatic choice names what it
         // draws here, the tag what Per pixel draws where that is not per pixel now.
         {
-            const bool mobile = gt3r::platform::is_mobile();
+            const bool mobile = gt3r::platform::light_defaults();
             const bool stencil = app.gpu() && app.gpu()->stencil(), supported = app.gpu() && app.gpu()->stencil_supported();
             PageRow& r = rows_.choice("Car reflection method", gt3r::render::car_reflections_choices(mobile, stencil, supported), size_t(v.car_reflections),
                                       [set](size_t i) { set([&](auto& n) { n.car_reflections = settings::CarReflections(i); }); });
@@ -488,19 +488,19 @@ private:
         }
         // The course's solid scenery drawn grouped (less GPU and driver time on phones and tablets) or in the game's order.
         rows_.choice("Scenery draw order",
-                     {gt3r::platform::is_mobile() ? "Automatic (grouped)" : "Automatic (original order)", "Grouped", "Original order"},
+                     {gt3r::platform::light_defaults() ? "Automatic (grouped)" : "Automatic (original order)", "Grouped", "Original order"},
                      size_t(v.scenery_sort), [set](size_t i) { set([&](auto& n) { n.scenery_sort = settings::ScenerySort(i); }); })
             .enabled = app.gpu() != nullptr;
         // A mod course's rain, lightning and storm light (the shared engine's race/weather.h), from the next race: as the course
         // asks (Full), fewer raindrops (Reduced), or none of it (Off: no rain, flashes or thunder, the course's own light).
         rows_.choice("Weather effects",
-                     {gt3r::platform::is_mobile() ? "Automatic (Reduced)" : "Automatic (Full)", "Full", "Reduced", "Off"},
+                     {gt3r::platform::light_defaults() ? "Automatic (Reduced)" : "Automatic (Full)", "Full", "Reduced", "Off"},
                      size_t(v.weather_effects), [set](size_t i) { set([&](auto& n) { n.weather_effects = settings::WeatherEffects(i); }); })
             .enabled = app.gpu() != nullptr;
         rows_.choice("Cars and prizes in menus", {"640x448 (PS2)", "Match 3D resolution"}, v.sharp_menu_models, [set](size_t i) { set([&](auto& n) { n.sharp_menu_models = i == 1; }); }).enabled = app.gpu() != nullptr;
         // The car pages' floor reflection, stage shadow and Arcade backdrop: at the page's size with anti-aliasing (Enhanced), or
         // at most 640x480 without it, the console's size and look (Original).
-        const std::string stage_auto = settings::smaller_menu_car_stage(settings::MenuCarStage::Automatic, gt3r::platform::is_mobile()) ? "Automatic (Original)" : "Automatic (Enhanced)";
+        const std::string stage_auto = settings::smaller_menu_car_stage(settings::MenuCarStage::Automatic, gt3r::platform::light_defaults()) ? "Automatic (Original)" : "Automatic (Enhanced)";
         rows_.choice("Menu car reflections", {stage_auto, "Enhanced", "Original"}, size_t(v.menu_car_stage),
                      [set](size_t i) { set([&](auto& n) { n.menu_car_stage = settings::MenuCarStage(i); }); })
             .enabled = app.gpu() != nullptr;

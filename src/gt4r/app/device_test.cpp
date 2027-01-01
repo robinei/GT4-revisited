@@ -272,7 +272,7 @@ std::string App::automatic_value(const std::string& key, const std::string& othe
 
 int App::msaa() const {
     if (const auto v = device_value("msaa")) return std::clamp(std::atoi(v->c_str()), 1, 8);
-    return video_.msaa.value_or(gt3r::platform::default_msaa(gt3r::platform::is_mobile()));
+    return video_.msaa.value_or(gt3r::platform::default_msaa(gt3r::platform::light_defaults()));
 }
 
 settings::CarDetail App::car_detail() const {
@@ -294,7 +294,7 @@ race::ReplayEffectSettings App::effect_settings() const {
 bool App::smaller_smoke() const {
     if (video_.smoke_picture == settings::SmokePicture::Automatic)
         if (const auto v = device_value("smoke_picture")) return *v == "smaller";
-    return settings::smaller_smoke(video_.smoke_picture, gt3r::platform::is_mobile());
+    return settings::smaller_smoke(video_.smoke_picture, gt3r::platform::light_defaults());
 }
 
 void App::apply_msaa(int samples) {
