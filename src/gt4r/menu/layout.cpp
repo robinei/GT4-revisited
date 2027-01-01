@@ -163,7 +163,20 @@ Widget read_widget(Lexer& lx, std::string type, int depth) {
     return w;
 }
 
-float to_float(const std::string& s) { return std::strtof(s.c_str(), nullptr); }
+// strtof's value. The layouts' numbers are mostly short integers, read again every frame the pages are packed: those are made
+// here (exact as a float below 2^24), without strtof's locale and general parsing (slow on the Vita); the rest go to strtof.
+float to_float(const std::string& s) {
+    const size_t n = s.size();
+    const bool minus = n > 0 && s[0] == '-';
+    const size_t digits = n - (minus ? 1 : 0);
+    if (digits >= 1 && digits <= 7) {
+        s32 v = 0;
+        size_t i = minus ? 1 : 0;
+        for (; i < n && s[i] >= '0' && s[i] <= '9'; ++i) v = v * 10 + (s[i] - '0');
+        if (i == n) return minus ? (v ? -float(v) : -0.0f) : float(v);
+    }
+    return std::strtof(s.c_str(), nullptr);
+}
 u8 to_byte(const std::string& s) { return u8(std::min(std::max(std::strtol(s.c_str(), nullptr, 10), 0L), 255L)); }
 
 Rgba to_rgba(const Property& p) {
