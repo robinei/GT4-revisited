@@ -61,6 +61,7 @@ extern const std::size_t kAppIconPng_size;
 
 #if defined(__vita__)
 void vita_log_clocks(); // (vita_params.cpp)
+void vita_frame();
 #endif
 
 namespace {
@@ -807,6 +808,9 @@ gt3r::PadState App::scripted_keys() {
 }
 
 SDL_AppResult App::iterate() {
+#if defined(__vita__)
+    vita_frame(); // (vita_params.cpp: the power tick, the watchdog)
+#endif
 #if defined(SDL_PLATFORM_IOS)
     if (!display_link_.due(SDL_GetTicksNS(), rates_.update)) return quit_ ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
 #endif
