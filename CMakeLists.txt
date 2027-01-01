@@ -39,9 +39,11 @@ endif()
 if(APPLE)
   enable_language(OBJCXX)
 endif()
-# PlayStation Vita (vitasdk's toolchain file sets VITA; docs/VITA.md): the engine's settings, and no tools or tests.
+# PlayStation Vita (vitasdk's toolchain file sets VITA; docs/VITA.md): the engine's settings, native floats for the races
+# (-DGT3R_EE_NATIVE=OFF for an exact build), and no tools or tests.
 if(VITA)
   include(${GT3R_DIR}/cmake/Vita.cmake)
+  set(GT3R_EE_NATIVE ON CACHE BOOL "ee::F on the host's float unit instead of the EE's exact rules")
   set(GT4R_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
   set(GT4R_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 endif()
