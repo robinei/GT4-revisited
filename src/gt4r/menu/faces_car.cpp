@@ -14,12 +14,12 @@ int face_floats(const Widget& w, const char* name, float* out, int n) {
     if (p->values.empty())
         for (const Property& item : p->items) {
             if (i >= n) break;
-            if (!item.values.empty()) out[i++] = std::strtof(item.values[0].c_str(), nullptr);
+            if (!item.values.empty()) out[i++] = to_float(item.values[0]);
         }
     else
         for (const std::string& v : p->values) {
             if (i >= n) break;
-            out[i++] = std::strtof(v.c_str(), nullptr);
+            out[i++] = to_float(v);
         }
     return i;
 }

@@ -63,6 +63,9 @@ struct Widget {
     size_t count() const; // itself and every widget below
 };
 
+// A value's number as strtof reads it (integers without it: layout.cpp).
+float to_float(const std::string& s);
+
 // Throws FormatError.
 Widget parse_layout(std::string_view text);
 inline Widget parse_layout(ByteSpan file) { return parse_layout(std::string_view(reinterpret_cast<const char*>(file.data()), file.size())); }

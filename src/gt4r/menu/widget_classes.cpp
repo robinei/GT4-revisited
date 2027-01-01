@@ -898,8 +898,8 @@ Rect navigate_region(const LiveWidget& w, const Rect& r, const char* name) {
     const Property* p = w.data.find(name);
     if ((!p || p->values.size() < 4) && std::string(name) == "navigate_target") p = w.data.find("navigate_box");
     if (!p || p->values.size() < 4) return r;
-    const float v[4] = {std::strtof(p->values[0].c_str(), nullptr), std::strtof(p->values[1].c_str(), nullptr), std::strtof(p->values[2].c_str(), nullptr),
-                        std::strtof(p->values[3].c_str(), nullptr)};
+    const float v[4] = {to_float(p->values[0]), to_float(p->values[1]), to_float(p->values[2]),
+                        to_float(p->values[3])};
     // As fractions of the size the layout gives, then on the size now.
     const std::optional<Rect> g = w.data.rect("geometry");
     const float lw = g && g->w > 0 ? g->w : r.w, lh = g && g->h > 0 ? g->h : r.h;
@@ -1982,7 +1982,7 @@ std::shared_ptr<script::Reference> widget_class_member(Runtime& rt, const W& w, 
             a->read = [w, edge, axis] {
                 const Property* p = w->data.find("texcoord");
                 const size_t c = size_t(kTexcoordCorners[edge][0]);
-                if (p && p->items.size() >= 4 && p->items[c].values.size() > axis) return Value::number(std::strtof(p->items[c].values[axis].c_str(), nullptr));
+                if (p && p->items.size() >= 4 && p->items[c].values.size() > axis) return Value::number(to_float(p->items[c].values[axis]));
                 return Value::number(edge == 1 || edge == 3 ? 1.0f : 0.0f);
             };
             a->write = [w, edge](const Value& v) { set_texcoord_edge(*w, edge, v.is_number() ? v.as_float() : 0.0f); };

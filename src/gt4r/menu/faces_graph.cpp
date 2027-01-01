@@ -17,7 +17,7 @@ GraphFaceSettings graph_face_settings(const Widget& w) {
     if (!colors.empty()) s.color = colors[0];
     if (const Property* p = w.find("points"))
         for (size_t i = 0; i + 1 < p->values.size() && s.points.size() < 256; i += 2)
-            s.points.push_back({std::strtof(p->values[i].c_str(), nullptr), std::strtof(p->values[i + 1].c_str(), nullptr)});
+            s.points.push_back({to_float(p->values[i]), to_float(p->values[i + 1])});
     return s;
 }
 
