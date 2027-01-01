@@ -257,8 +257,31 @@ From a survey of what GT4 uses of the renderer (`render/` as called from `src/gt
 - Memory after the race loads: the heap has 90 MiB in use (215 MiB taken of its 256 MiB); the GXM pools get 88 MiB
   of CDRAM and 24 MiB of main memory, with 16 MiB left for threads' stacks. The textures are uncompressed RGBA8: the
   GS's P4/P8 textures kept paletted (GXM samples them natively) are the next saving, 4 to 8 times.
-- Not yet on the Vita: the guard band's clipped pieces, the environment cube and car reflections, off-screen renders
-  (mirrors, menu stages), blur, gamma, mips, the photo modes.
+- Textures are paletted again (P4/P8, losslessly: the GS's CLUT textures decode to 16 or 256 colours), swizzled and
+  mipmapped: the race's GPU memory is 32 MiB.
+- The car reflections: the environment cube's six faces, GT4's own reflection scenery (its low-detail set, 200 m, no
+  fog or cars), are drawn each frame before the view and sampled in the same frame.
+- psp2cgc compiles a swizzled scalar (`(1.0 / 2.0).xxx`) to zero: write `float3(k, k, k)` in the Cg.
+- Not yet on the Vita: the guard band's clipped pieces, off-screen renders (mirrors, menu stages), blur, gamma, the
+  photo modes.
+
+## To confirm on the device
+
+What Vita3K cannot settle, to check on a real Vita (and strike off here):
+
+- **Car reflections sampled in place.** The environment cube's faces are drawn into the cube's own memory (swizzled
+  surfaces) and sampled there. Vita3K samples such a texture from its own copy of one surface, so there the cube is
+  copied first (`--env GT3R_GXM_CUBE_COPY=1` in `args.txt`); the device should reflect the course without it. The
+  copy reads uncached memory: never on the device.
+- **Equal-depth second passes.** The reflection and decal passes pass on equal depth with another vertex program than
+  the first pass; psp2cgc's `-invpos` should make them agree (they did in Vita3K).
+- **The fade's dither and `FACE`.** The fragment programs take `WPOS`'s y as growing downwards and `FACE > 0` as the
+  front face; a flipped dither pattern or inside-out lighting on two-sided faces would mean otherwise.
+- **Memory.** The pools take what the system grants (88 MiB of CDRAM, main memory less 16 MiB in Vita3K): log the
+  device's figures (`Memory:` lines) and check threads still start in a race.
+- **Frame time.** A race's frame, with the six env cube faces drawn every frame, against 16.7 ms. Merging the car
+  reflection pass into the diffuse one waits for this (only if the need shows).
+- **The rounding mode** (assumed to pass: stage 0).
 
 ## Working on the fork
 
