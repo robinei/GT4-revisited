@@ -30,6 +30,16 @@ measured, what has been decided, the stages, and the open questions. Update it a
 
 - **Renderer:** a renderer written for libgxm. It owns GXM and the display, and draws both 3D and 2D. SDL's Vita 2D
   renderer cannot share GXM with it.
+- **No abstraction that caps performance (2027-01-01).** The 3D is native GXM with the Vita's own data: paletted or
+  compressed textures, compact vertices, static buffers written once into GPU memory, no staging copies and no CPU copies
+  of GPU data. SDL_GPU is not emulated on GXM, though `gpu_gles.cpp` shows it could be done: its model of command
+  buffers, transfer buffers, pipelines and std140 blocks would fix the renderer's memory use and costs at the desktop's.
+  - The 2D takes SDL_Renderer's calls (`platform/vita_sdl_render.cpp`) only because they are a thin surface over a GXM
+    batcher (`render/gxm/renderer2d.*`): no copies, clipping on the CPU, one draw per run of a texture and blend. A
+    screen that needs more (the HUD in a race) can draw with GXM directly.
+  - What was learned for the 3D shaders: psp2cgc takes uniform blocks as `uniform Struct s : BUFFER[n]` and lays them
+    out as std140 does, except arrays of anything narrower than `float4`, which it packs tightly; samplers bind by
+    `TEXUNIT`.
 - **Shaders:** Cg compiled offline with `psp2cgc` (under wine). Only the compiled `.gxp` files go in the repository.
   Nothing is compiled at run time, so nothing stutters the way the desktop's first-use pipelines do.
 - **Physics:** native floats, with round toward zero set on the thread that steps the race. The Vita's VFP sets that per
