@@ -7844,7 +7844,7 @@ private:
                 else e.push_frame(std::move(px), w, h);
             }
             if (r->wait_gpu)
-                if (gt3r::render::GpuContext* gpu = app.gpu()) SDL_WaitForGPUIdle(gpu->device()); // (gt3r::VideoExport::kQueued)
+                if (gt3r::render::GpuContext* gpu = app.gpu()) gpu->wait_idle(); // (gt3r::VideoExport::kQueued)
         }
         e.render_panel(ui, !pad_hints_);
     }

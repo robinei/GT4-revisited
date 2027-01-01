@@ -111,22 +111,6 @@ void keep_pace_in_background() {
 #endif
 }
 
-// With a window claimed, SDL's Vulkan backend frees the memory of released buffers and textures only in a submit that asked for
-// the window's picture. A windowless run presents nothing, so its transfer buffers' memory grew until the device was lost. An
-// empty command buffer asks instead: a hidden window has no picture to give, and nothing waits for the display. (The other
-// backends free theirs in any submit, and might wait for the display here.)
-void free_unpresented_memory(const gt3r::render::GpuContext& gpu) {
-    const char* driver = gpu.gles() ? nullptr : gpu.driver_name();
-    if (!driver || std::strcmp(driver, "vulkan") != 0) return;
-    SDL_Window* window = SDL_GetRenderWindow(gpu.renderer2d()); // (none with a headset: nothing claimed by the renderer)
-    if (!window || !(SDL_GetWindowFlags(window) & SDL_WINDOW_HIDDEN)) return;
-    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(gpu.device());
-    if (!cmd) return;
-    SDL_GPUTexture* none = nullptr;
-    SDL_AcquireGPUSwapchainTexture(cmd, window, &none, nullptr, nullptr);
-    SDL_SubmitGPUCommandBuffer(cmd);
-}
-
 } // namespace
 
 double App::resident_mb() { return double(gt3r::memory::resident_bytes()) / (1024.0 * 1024.0); }
@@ -1104,7 +1088,7 @@ SDL_AppResult App::iterate() {
         if (!run_.windowless) {
             if (!raceless) SDL_RenderPresent(renderer_);
         } else if (gpu_) {
-            free_unpresented_memory(*gpu_);
+            gpu_->free_unpresented_memory();
         }
         if (gpu_) gpu_->frame_presented(!race_logging_ || (trace_race && gpu_->timing_frames() && race_diagnostics_.sample(now)));
     }

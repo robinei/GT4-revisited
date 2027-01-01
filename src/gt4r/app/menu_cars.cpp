@@ -117,15 +117,7 @@ bool MenuCars::ensure_target(Target& t, int w, int h, bool wrap) {
     if (!app_.gpu() || w <= 0 || h <= 0) return false;
     if (t.gpu && t.w == w && t.h == h && (!wrap || t.texture)) return true;
     release_target(t);
-    SDL_GPUTextureCreateInfo ti{};
-    ti.type = SDL_GPU_TEXTURETYPE_2D;
-    ti.format = render::GpuContext::kColorFormat;
-    ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    ti.width = u32(w), ti.height = u32(h);
-    ti.layer_count_or_depth = 1;
-    ti.num_levels = 1;
-    ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
-    t.gpu = SDL_CreateGPUTexture(app_.gpu()->device(), &ti);
+    t.gpu = app_.gpu()->create_target(w, h);
     if (t.gpu && wrap) t.texture = render::wrap_texture(app_.renderer(), t.gpu, w, h);
     if (!t.gpu || (wrap && !t.texture)) {
         release_target(t);
@@ -137,7 +129,7 @@ bool MenuCars::ensure_target(Target& t, int w, int h, bool wrap) {
 
 void MenuCars::release_target(Target& t) {
     if (t.texture) SDL_DestroyTexture(t.texture), t.texture = nullptr;
-    if (t.gpu && app_.gpu()) SDL_ReleaseGPUTexture(app_.gpu()->device(), t.gpu), t.gpu = nullptr;
+    if (t.gpu && app_.gpu()) app_.gpu()->release_texture(t.gpu), t.gpu = nullptr;
     t.w = t.h = 0;
 }
 
@@ -756,12 +748,12 @@ bool MenuCars::draw_backdrops(const std::vector<render::DrawItem>& backdrops, co
     o.sort_blended = true;
     o.gt3_lighting = true;
     if (app_.db() && !app_.db()->prologue()) race::use_gt4_light_model(o);
-    SDL_GPUCommandBuffer* cmd = batch_cmd ? batch_cmd : SDL_AcquireGPUCommandBuffer(app_.gpu()->device());
+    SDL_GPUCommandBuffer* cmd = batch_cmd ? batch_cmd : app_.gpu()->begin_batch();
     if (!cmd) return false;
     const bool ok = stage_view_->draw_to(stage_target_.gpu, sw, sh, view, proj, eye, backdrops, o, cmd, smaller) &&
                     stage_view_->blur_to(stage_target_.gpu, sw, sh, focus_targets_[1].gpu, focus_targets_[0].gpu, kW, kH, 7, 2.5f, cmd);
     if (!batch_cmd) {
-        SDL_SubmitGPUCommandBuffer(cmd);
+        app_.gpu()->submit_batch(cmd);
         if (ok) composite_backdrops(page_rect, opacity);
     }
     return ok;
@@ -1131,7 +1123,7 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
     // The backdrop and blur passes and the stage's shadow go into one command buffer, submitted before the 2D
     // composites that show them are queued. (Without that buffer draw_backdrops submits and composites on its own.)
     SDL_GPUCommandBuffer* stage_cmd =
-        s.advanced && !stage_.empty() && app_.gpu() ? SDL_AcquireGPUCommandBuffer(app_.gpu()->device()) : nullptr;
+        s.advanced && !stage_.empty() && app_.gpu() ? app_.gpu()->begin_batch() : nullptr;
     const bool backdrop_drawn =
         s.advanced && !stage_.empty() && draw_backdrops(backdrops(), view, proj, eye, page_rect, opacity, stage_cmd);
     const bool backdrop_pending = backdrop_drawn && stage_cmd; // (composited below, after stage_cmd is submitted)
@@ -1342,7 +1334,7 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
         }
     }
     if (stage_cmd) {
-        SDL_SubmitGPUCommandBuffer(stage_cmd);
+        app_.gpu()->submit_batch(stage_cmd);
         if (backdrop_pending) composite_backdrops(page_rect, opacity);
     }
     const size_t before_car = items_.size();

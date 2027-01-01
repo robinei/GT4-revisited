@@ -3403,15 +3403,7 @@ bool RaceWorld::make_gap_picture(size_t car, int w, int h) {
     Impl::GapPicture& p = m.gap_pictures[car];
     render::GpuContext& gpu = *app_.gpu();
     if (!p.gpu) {
-        SDL_GPUTextureCreateInfo ti{};
-        ti.type = SDL_GPU_TEXTURETYPE_2D;
-        ti.format = render::GpuContext::kColorFormat;
-        ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        ti.width = u32(w), ti.height = u32(h);
-        ti.layer_count_or_depth = 1;
-        ti.num_levels = 1;
-        ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
-        p.gpu = SDL_CreateGPUTexture(gpu.device(), &ti);
+        p.gpu = gpu.create_target(w, h);
         if (!p.gpu) return false;
     }
     std::vector<render::DrawItem> items;
@@ -3430,7 +3422,7 @@ void RaceWorld::release_gap_pictures() {
     Impl& m = *impl_;
     for (Impl::GapPicture& p : m.gap_pictures) {
         if (p.texture) SDL_DestroyTexture(p.texture);
-        if (p.gpu && app_.gpu()) SDL_ReleaseGPUTexture(app_.gpu()->device(), p.gpu);
+        if (p.gpu && app_.gpu()) app_.gpu()->release_texture(p.gpu);
     }
     m.gap_pictures.clear();
 }

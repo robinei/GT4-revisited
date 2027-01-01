@@ -68,7 +68,7 @@ MenuModels::MenuModels(App& app) : app_(app) {
 
 void MenuModels::flush_batch() {
     if (batch_cmd_) {
-        SDL_SubmitGPUCommandBuffer(batch_cmd_);
+        if (app_.gpu()) app_.gpu()->submit_batch(batch_cmd_);
         batch_cmd_ = nullptr;
     }
 }
@@ -84,7 +84,7 @@ MenuModels::~MenuModels() {
 
 void MenuModels::release(Picture& p) {
     if (p.texture) SDL_DestroyTexture(p.texture);
-    if (p.gpu && app_.gpu()) SDL_ReleaseGPUTexture(app_.gpu()->device(), p.gpu);
+    if (p.gpu && app_.gpu()) app_.gpu()->release_texture(p.gpu);
     p = Picture{};
 }
 
@@ -184,15 +184,7 @@ bool MenuModels::draw_kept(Face& f, const SDL_FRect& shown, const SDL_FRect& src
     Picture& p = f.picture;
     if (p.gpu && (p.width != width || p.height != height)) flush_batch(), release(p);
     if (!p.gpu) {
-        SDL_GPUTextureCreateInfo ti{};
-        ti.type = SDL_GPU_TEXTURETYPE_2D;
-        ti.format = render::GpuContext::kColorFormat;
-        ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        ti.width = u32(width), ti.height = u32(height);
-        ti.layer_count_or_depth = 1;
-        ti.num_levels = 1;
-        ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
-        p.gpu = SDL_CreateGPUTexture(gpu.device(), &ti);
+        p.gpu = gpu.create_target(width, height);
         if (p.gpu) p.texture = render::wrap_texture(app_.renderer(), p.gpu, width, height);
         if (!p.gpu || !p.texture) {
             release(p);
@@ -207,7 +199,7 @@ bool MenuModels::draw_kept(Face& f, const SDL_FRect& shown, const SDL_FRect& src
         if (!pv.view) pv.view = std::make_unique<render::View3D>(gpu);
         pv.used = true;
         p.valid = false;
-        if (!batch_cmd_) batch_cmd_ = SDL_AcquireGPUCommandBuffer(gpu.device());
+        if (!batch_cmd_) batch_cmd_ = gpu.begin_batch();
         if (!pv.view->draw_to(p.gpu, width, height, view, proj, eye, items_, o, batch_cmd_)) return false;
         p.key = key, p.valid = true;
     }
