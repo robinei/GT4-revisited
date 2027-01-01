@@ -364,7 +364,7 @@ public:
     // The cars are built with their reflections per pixel (CarVisual::Options::frame_alpha): [video] car_reflection_method asks
     // for it and the GPU context has a stencil (render/car_reflections.h). Taken as cars load, a race's and the menus'.
     bool per_pixel_reflections() const {
-        return gpu_ && gt3r::render::per_pixel_reflections(video_.car_reflections, gt3r::platform::is_mobile(), gpu_->stencil());
+        return gpu_ && gt3r::render::per_pixel_reflections(video_.car_reflections, gt3r::platform::light_defaults(), gpu_->stencil());
     }
 #if GT3R_XR
     // A VR headset's session (app_xr.cpp; null on a screen): the frames go into its canvas, the race may draw its eyes.
