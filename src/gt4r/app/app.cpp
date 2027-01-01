@@ -132,6 +132,10 @@ std::string user_data_dir() {
     // the disc image and mods go in, pictures, replays and saves come out. SDL_GetPrefPath's Library folder is hidden from both.
     if (const char* docs = SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS)) return docs;
 #endif
+#if defined(__vita__)
+    // The Vita: the one folder the disc image goes in too (platform/disc_folders.h), not SDL's ux0:data/<org>/<app>/.
+    return "ux0:data/gt4r/";
+#endif
     const std::string base = SDL_GetBasePath() ? SDL_GetBasePath() : "";
     if (const std::string beside = gt3r::game::app_bundle_folder(base); !beside.empty() && gt3r::host_path_exists(beside + "portable.ini")) {
         dir = beside;
