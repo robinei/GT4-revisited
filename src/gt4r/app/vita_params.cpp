@@ -11,10 +11,35 @@ unsigned int sceUserMainThreadStackSize = 4 * 1024 * 1024; // (the race's frames
 
 #include "base/log.h"
 
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
 #include <psp2/power.h>
+
+#include <SDL3/SDL_stdinc.h>
+#include <SDL3/SDL_timer.h>
+
+#include <atomic>
+#include <cstdlib>
 
 namespace {
 int clock_results[4] = {};
+std::atomic<unsigned> frames{0};
+int watchdog_seconds = 0;
+
+// GT4R_WATCHDOG=<seconds>: no frame finished in that long (a hang), the process stops on an undefined instruction, and the
+// system's core dump has every thread's stack (docs/VITA.md). Nothing is logged first: the stuck thread may hold the log's lock.
+int watchdog(SceSize, void*) {
+    unsigned last = frames.load();
+    int still = 0;
+    for (;;) {
+        sceKernelDelayThread(1000 * 1000);
+        const unsigned now = frames.load();
+        still = now == last ? still + 1 : 0;
+        last = now;
+        if (still >= watchdog_seconds) __builtin_trap();
+    }
+    return 0;
+}
 }
 
 // The clocks at their highest before anything runs: an application starts at 333 MHz (the CPU) and lower bus and GPU clocks.
@@ -33,6 +58,29 @@ void vita_log_clocks() {
              scePowerGetArmClockFrequency(), scePowerGetBusClockFrequency(), scePowerGetGpuClockFrequency(),
              scePowerGetGpuXbarClockFrequency(), clock_results[0], clock_results[1], clock_results[2], clock_results[3],
              scePowerGetBatteryLifePercent(), scePowerGetBatteryTemp() / 100.0, scePowerIsBatteryCharging() ? "charging" : "not charging");
+}
+
+// Each frame: the system told once a second that the game is in use, so the screen stays on and the system awake through a
+// replay, a demonstration or a scripted run that no one touches (the screen turned off stops the display's vertical blanks,
+// which the frames wait for). The first frame starts the watchdog when GT4R_WATCHDOG asks for it.
+void vita_frame() {
+    static Uint64 last_tick = 0;
+    static bool started = false;
+    if (!started) {
+        started = true;
+        if (const char* w = SDL_getenv("GT4R_WATCHDOG"); w && std::atoi(w) > 0) {
+            watchdog_seconds = std::atoi(w);
+            const SceUID t = sceKernelCreateThread("gt4r_watchdog", watchdog, 0x10000100, 0x4000, 0, 0, nullptr);
+            if (t >= 0) sceKernelStartThread(t, 0, nullptr);
+            LOG_INFO("Watchdog: a core dump after %d s without a frame", watchdog_seconds);
+        }
+    }
+    frames.fetch_add(1, std::memory_order_relaxed);
+    const Uint64 now = SDL_GetTicks();
+    if (now - last_tick >= 1000) {
+        last_tick = now;
+        sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT);
+    }
 }
 
 } // namespace gt4r
