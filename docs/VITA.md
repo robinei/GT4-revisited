@@ -143,6 +143,22 @@ Each stage ends with something that runs on the device.
 GT3 Revisited can follow GT4 with its own Vita target once GT4 runs: a second app and package, and the GT3-only drawing
 (the prize scenes' sphere maps). TT Revisited has not been looked at.
 
+## Stage 0 so far (2027-01-01)
+
+- Both Vita builds configure with the vitasdk toolchain file alone and build `gt4r_vita_bench.vpk` (title GT4R00001 exact,
+  GT4R00002 native). Put the disc in `ux0:data/gt4r/`; results go to `ux0:data/gt4r/bench-<variant>.txt`.
+- In Vita3K the exact build's 60 s Tsukuba race ends on gt4tool's desktop hash (`28dd4c59cb6cf8ea`), bit for bit on
+  32-bit ARM. Vita3K's step times mean nothing; the device's are still to come.
+- What the platform needed (the engine's `cmake/Vita.cmake` and `src/platform/vita_*.cpp`):
+  - newlib's printf lacks C99's formats (`%zu`, `%jd`, `%td`, `%hhu`, `%a`) and shifts the arguments after one: a log line
+    read a file count as a string. The printf family is wrapped with stb_sprintf.
+  - pthread gives a thread 32 KiB of stack unless asked; `pthread_create` is wrapped to give 1 MiB.
+  - libstdc++ sees threads only with libpthread linked whole; no target may be built position-independent.
+  - newlib's `off_t` is 32 bits, so files past 2 GB are read through `sceIo`.
+- The Vita's default FPSCR is `0x03000011`: flush-to-zero and default NaN already on, rounding to nearest.
+- Vita3K cannot test round toward zero: after a call into an emulated module the arithmetic rounds to nearest again,
+  though FPSCR still reads otherwise. On the device the two native runs should end on different hashes.
+
 ## Working on the fork
 
 - **Remotes:** `origin` is the fork (`robinei/GT4-revisited`, `robinei/GT3-revisited`), `upstream` the original
