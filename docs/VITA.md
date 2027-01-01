@@ -288,7 +288,21 @@ From a survey of what GT4 uses of the renderer (`render/` as called from `src/gt
 - A whole-screen 3D view is drawn at the screen's own 960 x 544 and composited pixel for pixel; the 2D (480 lines)
   keeps its aspect over it, scaled to fit.
 - The log has a `Frames:` line every ten seconds on the Vita: the frame's phases as means (input, update with the
-  race steps, render with scene setup and draw, present). Elsewhere `GT4R_FRAME_LOG=1` turns it on.
+  race steps, render with scene setup and the env cube, draw with the guard band search, the mirror, the rest, present)
+  and the frame-to-frame spacing (up to 16.7, 33.3, 50 ms, longer). Elsewhere `GT4R_FRAME_LOG=1` turns it on.
+- A `GPU:` line beside it (gxm_device.cpp): where the CPU waited (for the frame's slice, in sceGxmBeginScene, to queue
+  the flip, in sceGxmFinish), each frame's submission to its flip, the flips' spacing in vblanks, scenes a frame, the
+  frame ring's peak, and the 2D renderer's draws, vertices, textures made and bytes written. A long queue wait with
+  flips every vblank is vsync-bound; fence or begin-scene waits with a long submit-to-flip are GPU-bound; neither with
+  a low frame rate is CPU-bound. A `Clocks:` line at start-up has the clocks as the system reports them and the battery.
+- The first optimizations from reading the race frame: compact normals rounded without `lround`, the encoder's second
+  uniform comparison gone, the guard band's planes made once an encode, a pad's mapping read once, and the frame's clear
+  of the display buffer drawn in the next scene on it (a scene less a frame: 10 to 9 in a race).
+- The menus (Gran Turismo mode's map in Vita3K, `GT4R_MENU=project=gtmode,page=TopRoot,full=1,run=1,card=saved` through
+  args.txt's `--env`, `GT4R_PROFILE=1` for the scopes): of a frame's CPU, the pages' texts took most (82 a frame, laid
+  out again every frame, their fitting several times over), then the 37 model faces and the packing (every number
+  read from its text). The layouts are now kept (`PageDrawer::lay_out`, by `Project::serial`) and integers read without
+  `strtof`. The 2D itself is light there (55 draws, 1,400 vertices, no texture writes) and the GPU idle.
 - Not yet on the Vita: gamma, the photo modes' accumulation.
 
 ## To confirm on the device
@@ -310,6 +324,9 @@ What Vita3K cannot settle, to check on a real Vita (and strike off here):
 - **Photos.** `read_picture` reads the view's target after the GPU finishes: save a photo from the photo mode.
 - **The rounding mode** (assumed to pass: stage 0).
 - **Input's cost.** The `Frames:` lines' `input` should be well under a millisecond now (5.2 ms before).
+- **The menus' frame rate.** Gran Turismo mode's map was slow on the device: the `Frames:` lines there (update and
+  render) after the text layouts are kept.
+- **The clocks** (`Clocks:` at start-up: 444, 222, 222, 166, set results 0).
 - **Where the race frame goes.** The `Frames:` lines in a race at 444 MHz: update (race steps), scene setup and draw
   (CPU), and present (waiting on the GPU or the display) say which side to work on.
 
