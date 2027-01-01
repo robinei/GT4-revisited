@@ -326,16 +326,25 @@ From a survey of what GT4 uses of the renderer (`render/` as called from `src/gt
 - **Memory.** The heap is 272 MiB; the GPU's main-memory pool keeps its 8 MiB least and stays unused.
   - Load peaks: tsukuba 229 → 140 MiB; paris_rally 255 of 272.
   - paris_rally's live set is 141 MiB.
-- **A race's frame (tsukuba, six cars, chase view, 960 × 544):** 18–20 fps, GPU-bound.
-  - Flips come at 3–4 vblanks, about 50 ms of GPU a frame.
-  - CPU per frame: race steps 12 ms, draw 18 ms (the guard band search 3.9 → 3.0 ms with NEON), scene setup 3 ms.
-  - The branchless fast shaders took the frame interval from 57.3 to 53.3 ms.
-  - Sorting the scenery gave about 1 fps; drawing straight into the display, nothing measurable.
-  - paris_rally (552k triangles, 256 meshes drawn) runs at 11–14 fps.
-- **The menus.** Gran Turismo mode's map runs at a steady 33 fps, CPU-bound (update 13 ms, render 15 ms) with the GPU
-  idle.
-- **Next.** Shaders by intent: keep every effect, skip the GS's arithmetic, with a switch back to the exact ones. Then
-  the simulation on a second core, the reflection from three panels as GT4 draws it, and the menu's CPU.
+- **A race's frame (tsukuba, six cars, chase view, 960 × 544), frames a second:**
+
+  | Build | fps | Race steps ms a frame | Render ms | GPU submit to flip |
+  |---|---|---|---|---|
+  | Exact shaders, guard band, exact floats | 19.6 | 12.2 | 23.2 | 107 ms |
+  | Intent shaders (`GT3R_GXM_EXACT=1` goes back) | 30.6 | 12.3 | 19.2 | 19 ms |
+  | Intent shaders, native floats, round toward zero | 46.8 | 2.4 | 17.9 | 17 ms |
+
+  - "Race steps" is every 1/60 s step a frame covers: three at 20 fps. One step took about 6 ms with exact floats and
+    1.9 with native ones.
+  - The frame is now CPU-bound: about 20 ms of work, 11 of it the 3D's draw encoding and 5.5 its scene setup.
+  - Before the intent shaders: the branchless fast shaders took the interval from 57.3 to 53.3 ms, sorting the scenery
+    gave about 1 fps, drawing straight into the display nothing measurable. paris_rally ran at 11–14 fps.
+  - The reflection from three panels (one atlas and a warp instead of six cube faces) was slower: 16.9 fps against
+    20.8. Four fewer scenes, but 60% more pixels. Shelved.
+- **The menus.** Gran Turismo mode's map went from 33 to 57 fps with the menus' per-frame work cut. A page's first
+  seconds are slow (12 fps while its pictures load).
+- **Next.** The draw encoding's CPU (precomputed draws, uniform memory of our own), per-car work of the race step on
+  helper threads (`GT4R_SIM_HELPERS`), and the desktop habits in the frame's code.
 
 ## To confirm on the device
 
