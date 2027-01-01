@@ -5,7 +5,7 @@
 #if defined(__vita__)
 
 extern "C" {
-int _newlib_heap_size_user = 256 * 1024 * 1024;
+int _newlib_heap_size_user = 272 * 1024 * 1024; // (the GPU's main-memory pool, never used past a few MiB, keeps its 8 MiB least)
 unsigned int sceUserMainThreadStackSize = 4 * 1024 * 1024; // (the race's frames are deep)
 }
 
