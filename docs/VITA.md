@@ -333,10 +333,17 @@ From a survey of what GT4 uses of the renderer (`render/` as called from `src/gt
   | Exact shaders, guard band, exact floats | 19.6 | 12.2 | 23.2 | 107 ms |
   | Intent shaders (`GT3R_GXM_EXACT=1` goes back) | 30.6 | 12.3 | 19.2 | 19 ms |
   | Intent shaders, native floats, round toward zero | 46.8 | 2.4 | 17.9 | 17 ms |
+  | + the leaner GXM encoder, no showroom wheels (light defaults) | 53–58 | 2.5 | 12–14 | 17 ms |
 
   - "Race steps" is every 1/60 s step a frame covers: three at 20 fps. One step took about 6 ms with exact floats and
     1.9 with native ones.
-  - The frame is now CPU-bound: about 20 ms of work, 11 of it the 3D's draw encoding and 5.5 its scene setup.
+  - With the intent shaders and native floats the frame was CPU-bound: about 20 ms of work, 11 of it the 3D's draw
+    encoding and 5–8 its scene setup. Showroom wheels (each car's showroom model, and rays to hide its rims) were most of
+    the scene setup: 3.2–3.7 ms without them. The Vita takes the phones' rendering defaults now
+    (`platform::light_defaults()`); per-triangle reflections and the smaller smoke picture changed neither the picture
+    nor the time there.
+  - With GT3R_GXM_NULL=1 (no GXM calls) the draw encoding took 7.3 of its 10.3 ms: most of it is the encoder's own work.
+  - Trilinear filtering costs nothing measurable (GT3R_GXM_TRILINEAR=0).
   - Before the intent shaders: the branchless fast shaders took the interval from 57.3 to 53.3 ms, sorting the scenery
     gave about 1 fps, drawing straight into the display nothing measurable. paris_rally ran at 11–14 fps.
   - The reflection from three panels (one atlas and a warp instead of six cube faces) was slower: 16.9 fps against
