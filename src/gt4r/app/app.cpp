@@ -598,7 +598,11 @@ std::string App::open_disc(const std::string& path) {
     use_texture_packs();
     // Remembered as an absolute path, so a launch from another folder finds it.
     std::string saved = path;
-    if (path.find("://") == std::string::npos) {
+    bool absolute = path.find("://") != std::string::npos;
+#if defined(__vita__)
+    absolute = absolute || gt3r::platform::is_absolute_disc_path(path); // ux0:..., as the Vita names its drives
+#endif
+    if (!absolute) {
         if (char* real = SDL_GetCurrentDirectory(); real && !path.empty() && path[0] != '/' && !(path.size() > 1 && path[1] == ':'))
             saved = std::string(real) + path, SDL_free(real);
         else SDL_free(real);
