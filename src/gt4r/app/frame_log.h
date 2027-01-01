@@ -33,6 +33,12 @@ struct FrameLog {
         if (!on) return;
         const auto ms = [](u64 a, u64 b) { return b > a ? double(b - a) / 1e6 : 0.0; };
         if (!since) since = m.start;
+        if (last_start) { // the pacing: start to start, in 60 Hz frames' worth (60 fps, 30, 20, slower)
+            const double gap = ms(last_start, m.start);
+            ++gaps[gap <= 17.5 ? 0 : gap <= 34.2 ? 1 : gap <= 50.8 ? 2 : 3];
+            worst_gap = std::max(worst_gap, gap);
+        }
+        last_start = m.start;
         ++frames;
         worst = std::max(worst, ms(m.start, m.end));
         before_input += ms(m.start, m.input), touch += ms(m.input, m.touch), pads += ms(m.touch, m.input_update);
@@ -45,16 +51,21 @@ struct FrameLog {
         const double n = frames;
         LOG_INFO("Frames: %d in %.1f s (%.1f fps), worst %.1f ms; means ms: before input %.2f, input %.2f (touch %.2f, pads %.2f, "
                  "input update %.2f, menu %.2f), update %.2f (race steps %.2f, feedback %.2f, sound %.2f), layout %.2f, render %.2f "
-                 "(scene setup %.2f, draw %.2f), present %.2f",
+                 "(scene setup %.2f, draw %.2f, the rest %.2f), present %.2f; frame to frame: up to 16.7 ms %d, 33.3 %d, 50 %d, "
+                 "longer %d (the longest %.1f)",
                  frames, span / 1000, 1000 * n / span, worst, before_input / n, (touch + pads + input_update + menu) / n, touch / n,
                  pads / n, input_update / n, menu / n, update / n, steps / n, feedback / n, sound / n, layout / n, render / n,
-                 setup / n, draw / n, present / n);
+                 setup / n, draw / n, std::max(0.0, render - setup - draw) / n, present / n, gaps[0], gaps[1], gaps[2], gaps[3],
+                 worst_gap);
+        const u64 keep = last_start;
         *this = FrameLog{};
-        on = true;
+        on = true, last_start = keep;
     }
 
     bool on = wanted();
-    u64 since = 0;
+    u64 since = 0, last_start = 0;
+    int gaps[4] = {};
+    double worst_gap = 0;
     int frames = 0;
     double worst = 0, before_input = 0, touch = 0, pads = 0, input_update = 0, menu = 0, update = 0, layout = 0, render = 0, present = 0;
     double steps = 0, feedback = 0, sound = 0, setup = 0, draw = 0;
