@@ -85,6 +85,12 @@ void split_nitrous(gt3r::IniDocument& ini) {
 
 void translate_config(gt3r::IniDocument& ini) {
     split_nitrous(ini);
+#if defined(__vita__)
+    // The Vita has no analog triggers (the modern layout's pedals): its players start on the original layout, Cross and
+    // Square or the right stick.
+    for (const char* player : {"player1", "player2"})
+        if (!ini.get(player, "race")) ini.set(player, "race", "gt3");
+#endif
     constexpr std::pair<const char*, const char*> kWords[] = {{"player1", "race"}, {"player1", "rumble"}, {"player2", "race"}, {"player2", "rumble"}, {"ffb", "wheel_mode"}};
     for (const auto& [section, key] : kWords)
         if (const auto v = ini.get(section, key); v && *v == "original") ini.set(section, key, engine_word(*v));
