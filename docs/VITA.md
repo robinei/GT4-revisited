@@ -269,6 +269,12 @@ From a survey of what GT4 uses of the renderer (`render/` as called from `src/gt
   post grade) are drawn.
 - The GXM calls only write the context's ring buffers: the GPU runs each scene later, in the order they were begun, so
   a later scene may sample what an earlier one drew without waiting.
+- The in-car view's rear-view mirror draws (a second `View3D::draw`). R1 steps chase → roof → in-car.
+- Comparing shots in Vita3K: a script that drives (`gas=1`) leaves the car wherever Vita3K's frame pacing let it get,
+  so shots from different builds show the scene from different places. Hold the car on the grid (`brake=1`, no
+  throttle) to compare builds.
+- The menu car stage (`draw_to` and the blur) is not seen yet: no scripted route reaches a car page without a GT mode
+  save.
 - Not yet on the Vita: gamma, reading the picture back (photos), the photo modes' accumulation.
 
 ## To confirm on the device
