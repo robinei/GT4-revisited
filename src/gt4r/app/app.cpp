@@ -161,11 +161,16 @@ bool App::init(int argc, char** argv) {
     gt3r::flight_recorder::record("app", "init %s", GT4R_VERSION);
     if (const char* c = SDL_getenv("GT4R_CRASH_TEST")) gt3r::platform::crash_test(c); // throw | segv | abort
     const bool mobile = gt3r::platform::is_mobile();
-    // Phones and tablets have no command line: <user data>/args.txt holds one argument a line (for tests), and "--env NAME=value"
-    // there sets a variable the run reads.
+    // Phones, tablets and the Vita have no command line: <user data>/args.txt holds one argument a line (for tests), and
+    // "--env NAME=value" there sets a variable the run reads.
+#if defined(__vita__)
+    const bool no_command_line = true;
+#else
+    const bool no_command_line = mobile;
+#endif
     std::vector<std::string> arg_list(argv, argv + argc);
     std::vector<char*> arg_ptrs;
-    if (mobile && !device_test) // (the device test's copy: its own arguments only)
+    if (no_command_line && !device_test) // (the device test's copy: its own arguments only)
         if (const std::optional<Bytes> extra = gt3r::read_host_file(user_data_dir() + "args.txt")) {
             for (std::string_view line : gt3r::split(std::string_view(reinterpret_cast<const char*>(extra->data()), extra->size()), '\n'))
                 if (const std::string_view a = gt3r::trim(line); !a.empty()) arg_list.emplace_back(a);
