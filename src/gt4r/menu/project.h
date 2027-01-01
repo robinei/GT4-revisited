@@ -10,6 +10,7 @@
 #include "gt4r/menu/picture_place.h"
 #include "gt4r/menu/text_table.h"
 
+#include <atomic>
 #include <functional>
 #include <map>
 #include <memory>
@@ -70,8 +71,15 @@ public:
     // not there.
     bool load_pack(const std::string& folder, const std::string& name);
     void unload_pack(const std::string& name);
+    // How often any project has let pictures go (a pack unloaded, a project ended): while it stays the same, every address
+    // `image` has given still holds that picture, so what was worked out from one can be kept by its address.
+    static u64 pictures_freed() { return freed_.load(std::memory_order_relaxed); }
 
 private:
+    static inline std::atomic<u64> freed_{0};
+    struct Ended { // (a member, not a destructor of the project's own: the project stays movable)
+        ~Ended() { freed_.fetch_add(1, std::memory_order_relaxed); }
+    } ended_;
     static inline u64 made_ = 0;
     u64 serial_ = ++made_;
     struct Pack {

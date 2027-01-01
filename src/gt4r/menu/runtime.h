@@ -76,6 +76,15 @@ struct LiveWidget : script::Module {
         bool stop_at_home = false;
     };
     ModelTurn model_turn;
+    // The packing's notes of one pass over the page (packing.cpp), `pass` the pass they are of: what the widget asks of its
+    // box, and of a line box the children it places.
+    struct PackNotes {
+        u64 pass = 0;
+        Rect request;
+        int count = 0, expanding = 0;
+        float widest = 0; // the longest child's place along the line
+    };
+    PackNotes pack_notes;
 
     // The widgets of a layout, each child a member of its parent by name.
     static std::shared_ptr<LiveWidget> build(const Widget& layout, const std::shared_ptr<script::Module>& parent, Runtime* runtime = nullptr);

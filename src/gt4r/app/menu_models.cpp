@@ -166,7 +166,12 @@ float MenuModels::model_radius(const render::GpuModel& m) {
 SDL_GPUTexture* MenuModels::env_texture(menu::Project* project, const std::string& page, const std::string& path) {
     const gt3r::Tex1::Image* img = project && !path.empty() ? project->image(page, path, true) : nullptr;
     if (!img || !img->width || !img->height) return nullptr;
-    SDL_GPUTexture*& t = env_[image_key(*img)];
+    // (The picture is one of the project's packs': its key, which reads 512 pixels all over it, is kept by its address until a
+    // project lets pictures go, not worked out for every face every frame.)
+    if (const u64 freed = menu::Project::pictures_freed(); freed != env_keys_freed_) env_keys_.clear(), env_keys_freed_ = freed;
+    const auto [kept, fresh] = env_keys_.try_emplace(img, 0);
+    if (fresh) kept->second = image_key(*img);
+    SDL_GPUTexture*& t = env_[kept->second];
     if (!t) {
         render::Uploader up(app_.gpu()->device());
         t = up.texture_rgba(img->width, img->height, reinterpret_cast<const u32*>(img->rgba.data()), false);
@@ -212,7 +217,12 @@ bool MenuModels::draw_kept(Face& f, const SDL_FRect& shown, const SDL_FRect& src
 
 void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, const std::string& page, const menu::Rect& at, const SDL_FRect& dst, float opacity) {
     if (!view_) return;
-    const menu::ModelFaceSettings s = menu::model_face_settings(face.data);
+    // The face's settings as its properties last gave them: read again (some forty names, their numbers from text) only when
+    // the properties' stamp says they may have changed.
+    if (settings_.size() > 512) settings_.clear(); // (faces long gone)
+    KeptSettings& kept = settings_[&face];
+    if (const u64 stamp = face.data.properties.stamp(); kept.stamp != stamp) kept.settings = menu::model_face_settings(face.data), kept.stamp = stamp;
+    const menu::ModelFaceSettings& s = kept.settings;
     if (s.model_set_path.empty()) return;
     const render::GpuModel* m = model(project, page, s);
     if (!m) return;

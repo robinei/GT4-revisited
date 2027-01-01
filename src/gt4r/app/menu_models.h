@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <unordered_map>
 
 namespace gt4r {
 
@@ -120,6 +121,14 @@ private:
     std::map<const gt3r::render::GpuModel*, float> radii_;                 // model_radius, by model
     std::map<const menu::LiveWidget*, Face> faces_;
     std::map<u64, SDL_GPUTexture*> env_; // by image_key
+    std::unordered_map<const gt3r::Tex1::Image*, u64> env_keys_; // image_key by the picture's address, while no project has let pictures go
+    u64 env_keys_freed_ = 0;                                    // menu::Project::pictures_freed when they were kept
+    // model_face_settings by the face, for the properties' stamp it was read at (menu::Properties::stamp).
+    struct KeptSettings {
+        u64 stamp = 0;
+        menu::ModelFaceSettings settings;
+    };
+    std::unordered_map<const menu::LiveWidget*, KeptSettings> settings_;
     std::vector<gt3r::render::DrawItem> items_;
     // Dirty kept pictures within a frame share one command buffer, submitted once in end_frame().
     SDL_GPUCommandBuffer* batch_cmd_ = nullptr;

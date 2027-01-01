@@ -92,6 +92,9 @@ public:
         }
         for (const gt3r::text::FontFile& f : files_)
             for (const gt3r::text::LatinFont& font : f.fonts) fonts_.emplace(font.name, &font);
+        // (The fonts are all here from now on: what every text and clip asks of them is asked once.)
+        hn14_ = fonts_.count("hn_14") != 0;
+        if (const auto g = fonts_.find("Gaiji"); g != fonts_.end()) gaiji_ = g->second;
         button_colors_ = program_button_colors(app);
         online_test_ = app.disc() && save::online_test_product(app.disc()->info().product);
     }
@@ -151,17 +154,20 @@ public:
         const std::optional<Rect> geometry = d.rect("geometry");
         const int flags = (d.number("multiline") != 0) | (d.number("packing") != 0) << 1 | (d.number("abbreviate") != 0) << 2 |
                           (int(d.number("adjust_scale")) & 3) << 9 | d.has("aligned") << 4 | (d.number("aligned") != 0) << 5 | (d.type == "TextFace") << 6 |
-                          (d.type == "TextBoxFace") << 7 | int(fonts_.count("hn_14")) << 8;
-        char head[224];
-        std::snprintf(head, sizeof head, "%p %p %p %a %a %d %d %d %d %d %a %a %a|", static_cast<const void*>(st.font), static_cast<const void*>(st.gaiji),
-                      static_cast<const void*>(st.kanji), double(st.scale_x), double(st.scale_y), st.spacing.wide_advance, st.spacing.pair,
-                      int(st.spacing.gt3), int(st.one_line), flags, double(own ? own->w : -1), double(geometry ? geometry->w : -1),
-                      double(geometry ? geometry->h : -1));
-        std::string key = head + s;
+                          (d.type == "TextBoxFace") << 7 | int(hn14_) << 8;
+        // What the size is measured from, as its bytes (every text face of the page asks every frame: formatting the numbers
+        // as text took most of the packing's time on the Vita), then the text.
+        std::string& key = measure_key_;
+        key.clear();
+        const auto put = [&key](const auto& v) { key.append(reinterpret_cast<const char*>(&v), sizeof v); };
+        put(st.font), put(st.gaiji), put(st.kanji), put(st.scale_x), put(st.scale_y), put(st.spacing.wide_advance), put(st.spacing.pair);
+        put(st.spacing.gt3), put(st.one_line), put(flags), put(own ? own->w : -1.0f), put(geometry ? geometry->w : -1.0f);
+        put(geometry ? geometry->h : -1.0f);
+        key += s;
         Measured& m = measured_[&face];
         m.seen = menu_frame;
         if (m.key != key) {
-            m.key = std::move(key);
+            m.key = key;
             measure_text(d, s, st, own, geometry, m.w, m.h);
         }
         w = m.w, h = m.h;
@@ -180,7 +186,7 @@ public:
                                                       s.find('\n') == std::string::npos)
             s = abbreviated(std::move(s), st, g->w);
         st.align = gt3r::text::HAlign::Left, st.valign = gt3r::text::VAlign::Top;
-        const menu::TextLayout lay = lay_out(s, st, 0, 0);
+        const menu::TextLayout& lay = lay_out(s, st, 0, 0); // (no other lay_out below)
         w = lay.width, h = lay.height;
         // adjustScale() makes the text's scale fit its face (text()): a box that packs the face asks for no more.
         if (const int adjust = int(d.number("adjust_scale")); adjust != 0 && geometry) {
@@ -284,7 +290,7 @@ private:
     // A clip of the page (the stack's: each cut by the one before, 0x231A50) on the screen: the program's
     // scissor is in whole lines (menu::scissor; ❓ Prologue's is not read and kept as it is).
     void set_clip(const Rect& r) {
-        const SDL_FRect f = to_screen(fonts_.count("hn_14") ? menu::scissor(r) : r);
+        const SDL_FRect f = to_screen(hn14_ ? menu::scissor(r) : r);
         const int x0 = int(std::lround(f.x)), y0 = int(std::lround(f.y));
         const SDL_Rect c{x0, y0, int(std::lround(f.x + f.w)) - x0, int(std::lround(f.y + f.h)) - y0};
         SDL_SetRenderClipRect(r_, &c);
@@ -292,9 +298,18 @@ private:
 
     // By what the picture holds (image_key): a picture freed with its project leaves its
     // address to the next.
-    SDL_Texture* texture(const gt3r::Tex1::Image* image) {
+    // `lasting`: the address holds this picture until a project lets pictures go (one of a project's packs, or the drawer's
+    // own): its key, which reads 512 pixels all over the picture, is worked out once, not for every picture drawn every frame.
+    SDL_Texture* texture(const gt3r::Tex1::Image* image, bool lasting = false) {
         if (!image || !image->width || !image->height) return nullptr;
-        Cached& c = textures_[image_key(*image)];
+        u64 key = 0;
+        if (lasting) {
+            if (const u64 freed = menu::Project::pictures_freed(); freed != image_keys_freed_) image_keys_.clear(), image_keys_freed_ = freed;
+            const auto [it, fresh] = image_keys_.try_emplace(image, 0);
+            if (fresh) it->second = image_key(*image);
+            key = it->second;
+        } else key = image_key(*image);
+        Cached& c = textures_[key];
         c.used = menu_frame;
         SDL_Texture*& t = c.texture;
         if (!t) {
@@ -315,9 +330,11 @@ private:
     // `uv`: the picture's coordinates of the four corners clockwise from the top left (mImageFace's `texcoord`); none: the
     // whole picture. `held`: the picture itself; else `path`'s of the page, or with `from_disk` of the disc.
     void image(const std::string& path, Rect at, const std::vector<Rgba>& colors, float opacity, bool add, const SDL_FPoint* uv = nullptr,
-               bool from_disk = false, const gt3r::Tex1::Image* held = nullptr, float base_w = -1.0f, bool widen = true) {
-        const gt3r::Tex1::Image* img = held ? held : path.empty() ? nullptr : from_disk ? disk_image(path) : pack_image(path);
-        SDL_Texture* t = texture(img);
+               bool from_disk = false, const gt3r::Tex1::Image* held = nullptr, float base_w = -1.0f, bool widen = true, bool held_lasts = false) {
+        // (`held_lasts`: the held picture is one of the project's packs', not one a script holds and may replace where it is.)
+        bool lasting = held_lasts;
+        const gt3r::Tex1::Image* img = held ? held : path.empty() ? nullptr : from_disk ? disk_image(path, &lasting) : pack_image(path, &lasting);
+        SDL_Texture* t = texture(img, lasting);
         if (!t) return;
         SDL_SetTextureColorMod(t, 255, 255, 255);
         SDL_SetTextureAlphaMod(t, 255);
@@ -354,7 +371,10 @@ private:
         quad(t, at, uv ? uv : whole, c, blend, layout_w, widen);
     }
     // A picture of the page's packs; a mod car's stands in by its body car's, a mod maker's is its own (mod_car_pictures.h).
-    const gt3r::Tex1::Image* pack_image(const std::string& path) {
+    // `lasting` (when asked): whether the picture's address holds it until a project lets pictures go (texture()): not a mod
+    // course's, which the database keeps.
+    const gt3r::Tex1::Image* pack_image(const std::string& path, bool* lasting = nullptr) {
+        if (lasting) *lasting = true;
         if (path.starts_with(menu::kGtAutoImages)) {
             const auto [it, fresh] = mod_pack_images_.try_emplace(path);
             if (fresh)
@@ -363,7 +383,10 @@ private:
         }
         const gt3r::Tex1::Image* img = project_->image(page_, path);
         if (!img && app_->db())
-            if (const gt3r::Tex1::Image* course = app_->db()->mod_course_image(path)) return course;
+            if (const gt3r::Tex1::Image* course = app_->db()->mod_course_image(path)) {
+                if (lasting) *lasting = false;
+                return course;
+            }
         if (img || (path.find("piece/car_") == std::string::npos && path.find("piece/tune") == std::string::npos &&
                     path.find("piece/wheel_mini/") == std::string::npos && path.find("gtauto/logo/") == std::string::npos &&
                     path.find("gtmode/event/ticket/") == std::string::npos))
@@ -410,9 +433,13 @@ private:
         }
     }
     // A picture face's `from_disk` picture: a Tex1 file of the disc (`piece/nation_bg/japan.img`).
-    const gt3r::Tex1::Image* disk_image(const std::string& path) {
+    const gt3r::Tex1::Image* disk_image(const std::string& path, bool* lasting = nullptr) {
+        if (lasting) *lasting = true;
         if (app_ && app_->db())
-            if (const gt3r::Tex1::Image* course = app_->db()->mod_course_image(path)) return course;
+            if (const gt3r::Tex1::Image* course = app_->db()->mod_course_image(path)) {
+                if (lasting) *lasting = false;
+                return course;
+            }
         const auto [at, fresh] = disk_images_.try_emplace(path);
         std::unique_ptr<gt3r::Tex1::Image>& slot = at->second;
         if (!fresh || !vfs_) return slot.get();
@@ -426,13 +453,13 @@ private:
                     gt3r::GsMemory gs;
                     set.upload(*data, gs);
                     if (auto replacement = gt3r::texture_pack::pcsx2_ui_picture(set, gs, 0)) {
-                        if (!fonts_.count("hn_14"))
+                        if (!hn14_)
                             for (u32& c : replacement->rgba) c = (c & 0x00ffffffu) | ((c >> 24) * 63 / 128) << 24;
                         const std::optional<menu::PicturePlace> place = menu::PicturePlace::of_wide(*replacement, set, gs);
                         slot = std::make_unique<gt3r::Tex1::Image>(std::move(*replacement));
                         if (place) disk_places_.emplace(slot.get(), *place);
                     } else {
-                        if (!fonts_.count("hn_14")) set.upload(menu::Project::face_alpha(set, *data), gs);
+                        if (!hn14_) set.upload(menu::Project::face_alpha(set, *data), gs);
                         slot = std::make_unique<gt3r::Tex1::Image>(set.decode(gs, 0));
                     }
                 }
@@ -649,7 +676,7 @@ private:
             const std::vector<Rgba> c = menu::frame_part_colors(colors, part.at, at.w, at.h);
             const std::string path = w.text(part.picture);
             // A 9-slice frame's parts join edge-to-edge (and mix pictures with plain fills), so keep each part's own outline.
-            if (const gt3r::Tex1::Image* picture = path.empty() ? nullptr : project_->image(page_, path, true)) image(path, r, c, opacity, add, nullptr, false, picture, -1.0f, false);
+            if (const gt3r::Tex1::Image* picture = path.empty() ? nullptr : project_->image(page_, path, true)) image(path, r, c, opacity, add, nullptr, false, picture, -1.0f, false, true);
             else fill(r, c.empty() ? std::vector<Rgba>{Rgba{}} : c, opacity, add);
         }
     }
@@ -658,7 +685,7 @@ private:
     // (0x246F58); ❓ a name the files do not have (`sw_20`): the menus' body font, `hm_16`.
     const gt3r::text::LatinFont* font_of(const Widget& w, gt3r::text::FontVariant* variant = nullptr, std::string* found = nullptr) const {
         // The text style's default font: `hn_14` (0x246F58); Prologue's `sw_16` (0x2F75D0).
-        std::string name = w.text("font", fonts_.count("hn_14") ? "hn_14" : "sw_16");
+        std::string name = w.text("font", hn14_ ? "hn_14" : "sw_16");
         if (const size_t hash = name.find('#'); hash != std::string::npos) {
             if (variant) *variant = name.compare(hash, 2, "#0") == 0 ? gt3r::text::FontVariant::Outlined : gt3r::text::FontVariant::Plain;
             name.resize(hash);
@@ -676,7 +703,7 @@ private:
         std::string name;
         st.font = font_of(w, variant, &name);
         if (const auto sp = spacing_.find(name); sp != spacing_.end()) st.spacing = sp->second;
-        if (const auto g = fonts_.find("Gaiji"); g != fonts_.end()) st.gaiji = g->second;
+        st.gaiji = gaiji_;
         st.button_colors = button_colors_;
         st.scale_x = w.number("scale_x", 1), st.scale_y = w.number("scale_y", 1);
         st.last_by_width = !st.spacing.gt3; // (❓ Prologue's renderer is not read for it)
@@ -726,7 +753,7 @@ private:
     // Whether the program's word wrapper spreads an `equalized` face's lines: not in Japanese,
     // Korean and Chinese (0x245568: language 0 and 9 to 11), nor in Prologue.
     bool word_wrapper() const {
-        if (!fonts_.count("hn_14")) return false;
+        if (!hn14_) return false;
         const std::string lang = project_ ? project_->language() : std::string("US");
         return lang != "JP" && lang != "KR" && lang != "TW" && lang != "CN";
     }
@@ -740,7 +767,7 @@ private:
         // ❓ A text box's own break (mTextBoxFace) is not read: at a space where the next word would
         // pass the width. Prologue's carry their line ends (its card dialog's first line passes
         // its face's width by 5 pixels in one line).
-        if (!fonts_.count("hn_14")) return s;
+        if (!hn14_) return s;
         std::string out, line;
         auto flush = [&] { out += line, line.clear(); };
         size_t at = 0;
@@ -870,8 +897,11 @@ private:
     // layout_menu_text's answer, kept: the pages lay the same texts out every frame (their fitting several times over), which
     // took most of a menu frame's drawing on the Vita. By the project whose fonts they are (Project::serial), the text and every
     // field of the style.
-    menu::TextLayout lay_out(std::string_view text, const menu::TextStyle& st, float x, float y) const {
-        std::string key(text);
+    // The answer is the kept one itself (a copy of its glyphs for every text drawn was an allocation each): it stands until
+    // the next lay_out, which may empty the store. Take a copy to hold one over another call (caret).
+    const menu::TextLayout& lay_out(std::string_view text, const menu::TextStyle& st, float x, float y) const {
+        std::string& key = layout_key_; // (kept: its room is there from the frame before)
+        key.assign(text);
         key.push_back('\0');
         const auto put = [&key](const auto& v) { key.append(reinterpret_cast<const char*>(&v), sizeof v); };
         put(project_ ? project_->serial() : u64(0)); // (the fonts are the project's)
@@ -881,7 +911,7 @@ private:
         put(st.color.r), put(st.color.g), put(st.color.b), put(st.color.a), put(x), put(y);
         if (const auto it = layouts_.find(key); it != layouts_.end()) return it->second;
         if (layouts_.size() >= 1024) layouts_.clear();
-        return layouts_.emplace(std::move(key), menu::layout_menu_text(text, st, x, y)).first->second;
+        return layouts_.emplace(key, menu::layout_menu_text(text, st, x, y)).first->second;
     }
 
     // `id`: the live face (a tool tip's motion is kept by it).
@@ -914,7 +944,7 @@ private:
                 // (0x2455C0: each axis by itself, where the text passes the face; the width is the widest line's.)
                 menu::TextStyle plain = st;
                 plain.align = gt3r::text::HAlign::Left, plain.valign = gt3r::text::VAlign::Top;
-                const menu::TextLayout size = lay_out(s, plain, 0, 0);
+                const menu::TextLayout& size = lay_out(s, plain, 0, 0);
                 if ((adjust & 1) && size.width > at.w) st.scale_x *= at.w / size.width;
                 if ((adjust & 2) && size.height > at.h && at.h > 0) st.scale_y *= at.h / size.height;
             } else if (w.number("abbreviate") != 0 && s.find('\n') == std::string::npos) s = abbreviated(std::move(s), st, at.w);
@@ -961,7 +991,7 @@ private:
         // An input's line longer than the face runs on to the left, with 16 kept for the caret after it.
         if (input && at.w > 0)
             if (const float over = width_of(s, st) + 16 - at.w; over > 0) x -= over, tip_clip = menu::cut(clip, bounds(at));
-        const menu::TextLayout lay = lay_out(s, st, x, y);
+        const menu::TextLayout& lay = lay_out(s, st, x, y); // (no other lay_out until the caret, which is given its numbers)
 
         // A pass of the glyphs; `shadow`: all in one colour, offset. A font drawn narrow for a 16:9 TV widens the line about where
         // its alignment holds it (picture_shape.h).
@@ -1183,6 +1213,14 @@ private:
     std::unordered_map<const LiveWidget*, Measured> measured_; // by the live text face
     menu::Project* project_ = nullptr;
     mutable std::unordered_map<std::string, menu::TextLayout> layouts_; // (lay_out)
+    mutable std::string layout_key_;                                    // (lay_out's key being made)
+    std::string measure_key_;                                           // (measure's)
+    bool hn14_ = false;                                                 // the fonts have `hn_14` (Gran Turismo 4's, not Prologue's)
+    const gt3r::text::LatinFont* gaiji_ = nullptr;                      // the fonts' "Gaiji"
+    // image_key by the picture's address, for the pictures whose address holds them until a project lets pictures go
+    // (menu::Project::pictures_freed) or for as long as the drawer lives; emptied when one does.
+    std::unordered_map<const gt3r::Tex1::Image*, u64> image_keys_;
+    u64 image_keys_freed_ = 0;
     SDL_Renderer* r_;
     KanjiCells kanji_cells_; // the double-byte fonts' cells
     std::vector<gt3r::text::FontFile> files_;

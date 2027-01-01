@@ -146,6 +146,8 @@ bool Project::load_pack(const std::string& folder, const std::string& name) {
     return true;
 }
 
-void Project::unload_pack(const std::string& name) { extra_.erase(name); }
+void Project::unload_pack(const std::string& name) {
+    if (extra_.erase(name)) freed_.fetch_add(1, std::memory_order_relaxed);
+}
 
 } // namespace gt4r::menu

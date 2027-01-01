@@ -165,7 +165,7 @@ void set_button_visuals(const std::shared_ptr<LiveWidget>& w, const std::string&
         w->set_property("x", Value::number(x)), w->set_property("y", Value::number(y)), w->set_property("w", Value::number(width));
     };
     if (w->data.type == "TextFace" || w->data.type == "MTextFace") {
-        std::erase_if(w->data.properties, [](const Property& p) { return p.name == "key" || p.name == "pack_pw" || p.name == "pack_ph"; });
+        w->data.properties.erase_if([](const Property& p) { return p.name == "key" || p.name == "pack_pw" || p.name == "pack_ph"; });
         w->set_property("text", Value::string(text));
         w->set_property("adjust_scale", Value::integer(1));
         if (compact) place(-12, 74, 116);

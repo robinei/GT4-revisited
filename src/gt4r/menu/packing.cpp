@@ -111,11 +111,15 @@ struct Fit {
 
 struct Packer {
     bool by_sides = false;
-    std::map<const LiveWidget*, Box> request; // a widget's asked size (its +0x4C, +0x50)
-    struct LineInfo {
-        int count = 0, expanding = 0;
-        float widest = 0; // the longest child's place along the line
-    };
+    // A widget's asked size (its +0x4C, +0x50) and a line box's children are noted in the widget itself, for this pass: zero
+    // until noted. (Two maps by the widget, filled anew every frame, took a node's allocation for each widget.)
+    u64 pass = 0;
+    using LineInfo = LiveWidget::PackNotes;
+    LiveWidget::PackNotes& notes(LiveWidget& w) const {
+        if (w.pack_notes.pass != pass) w.pack_notes = {}, w.pack_notes.pass = pass;
+        return w.pack_notes;
+    }
+    Box& request_of(LiveWidget& w) const { return notes(w).request; }
 
     bool takes_part(const LiveWidget& box, const LiveWidget& c) const {
         if (by_sides) return c.visible() && packable(c) && packs_children(box);
@@ -141,8 +145,6 @@ struct Packer {
         }
         put(c, b);
     }
-    std::map<const LiveWidget*, LineInfo> lines;
-
     // What a child asks of its box (0x263B80): its size, or with `packing` its request on the
     // axes it allocates (`pack_allocate_x/y`, on by default), at least its minimum.
     // By sides (0x3CE288): its own size (the layout's, or the last a script gave it as its size or its minimum), at
@@ -152,13 +154,13 @@ struct Packer {
         if (by_sides) {
             if (!packable(c)) return b;
             if (!c.data.has("pack_bw")) c.set_property("pack_bw", Value::number(b.w)), c.set_property("pack_bh", Value::number(b.h));
-            const auto r = request.find(&c);
-            if (num(c, "pack_allocate_w", 1) != 0) b.w = std::max(num(c, "pack_bw"), r == request.end() ? 0.0f : r->second.w);
-            if (num(c, "pack_allocate_h", 1) != 0) b.h = std::max(num(c, "pack_bh"), r == request.end() ? 0.0f : r->second.h);
+            const Box r = c.pack_notes.pass == pass ? c.pack_notes.request : Box{};
+            if (num(c, "pack_allocate_w", 1) != 0) b.w = std::max(num(c, "pack_bw"), r.w);
+            if (num(c, "pack_allocate_h", 1) != 0) b.h = std::max(num(c, "pack_bh"), r.h);
             return b;
         }
         if (packing(c)) {
-            const Box r = request[&c];
+            const Box r = request_of(c);
             if (num(c, "pack_allocate_x", 1) != 0) b.w = r.w;
             if (num(c, "pack_allocate_y", 1) != 0) b.h = r.h;
             b.w = std::max(b.w, num(c, "minimum_width")), b.h = std::max(b.h, num(c, "minimum_height"));
@@ -171,7 +173,7 @@ struct Packer {
         if (w.is("TextFace")) {
             float tw = 0, th = 0;
             if (text_measure().measure) text_measure().measure(w, tw, th);
-            request[&w] = {0, 0, tw, th};
+            request_of(w) = {0, 0, tw, th};
             return;
         }
         if (w.children.empty() || !w.visible()) return;
@@ -179,12 +181,12 @@ struct Packer {
         const BoxKind k = kind_of(w, by_sides);
         if (k == BoxKind::None) return;
         const Pads p = pads_of(w, by_sides);
-        Box& r = request[&w];
+        Box& r = request_of(w);
         if (k == BoxKind::Line) {
             const bool across = w.is("HBox");
             float along = 0, side = 0;
-            LineInfo& li = lines[&w];
-            li = {};
+            LineInfo& li = notes(w);
+            li.count = li.expanding = 0, li.widest = 0;
             for (const auto& c : w.children) {
                 if (!takes_part(w, *c)) continue;
                 const Box a = asked(*c);
@@ -366,7 +368,7 @@ struct Packer {
     void draw(LiveWidget& w) {
         if (!w.visible()) return;
         const BoxKind k = kind_of(w, by_sides);
-        const Box self = rect_of(w), r = request[&w];
+        const Box self = rect_of(w), r = request_of(w);
         const Pads p = pads_of(w, by_sides);
         if (by_sides && k != BoxKind::None && !packs_children(w)) {
             for (const auto& cp : w.children) to_request(*cp, w), child_draw(*cp, w);
@@ -377,7 +379,7 @@ struct Packer {
         } else if (k == BoxKind::Line) {
             const bool across = w.is("HBox");
             const float ps = across ? p.l : p.t, pe = across ? p.r : p.b, cs = across ? p.t : p.l, ce = across ? p.b : p.r;
-            const LineInfo li = lines[&w];
+            const LineInfo li = notes(w);
             const float extra = li.expanding > 0 ? ((across ? self.w : self.h) - (across ? r.w : r.h)) / float(li.expanding) : 0.0f;
             const float room = (across ? self.h : self.w) - (cs + ce), gap = li.count >= 2 ? num(w, "spacing") : 0.0f;
             float front = ps, back = (across ? self.w : self.h) - pe;
@@ -521,8 +523,9 @@ bool packs_by_sides(const Widget& layout) {
 
 void pack_page(LiveWidget& page, bool by_sides) {
     note_face_sizes(page); // (widgets made since)
+    static u64 passes = 0;
     Packer p;
-    p.by_sides = by_sides;
+    p.by_sides = by_sides, p.pass = ++passes;
     p.update(page);
     p.draw(page);
 }

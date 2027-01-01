@@ -253,7 +253,17 @@ Widget parse_layout(std::string_view text) {
     return w;
 }
 
+void Properties::make_bits() const {
+    bits_[0] = bits_[1] = 0;
+    for (const Property& p : list_) {
+        const u32 bit = bit_of(p.name);
+        bits_[bit >> 5] |= 1u << (bit & 31);
+    }
+    made_ = true;
+}
+
 const Property* Widget::find(std::string_view n) const {
+    if (!properties.may_have(n)) return nullptr; // (most of what the pages ask for: a name the widget lacks)
     for (const Property& p : properties)
         if (p.name == n) return &p;
     return nullptr;
