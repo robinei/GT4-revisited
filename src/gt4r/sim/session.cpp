@@ -1033,8 +1033,8 @@ void Session::step_once(std::span<const race::CarInput> inputs, const Decider& d
             rules::InputRace race;
             race.course_kind = course_kind_;
             rules::InputHooks hk;
-            hk.computer_clutch = computer_clutch;
-            hk.computer_outputs = computer_outputs;
+            hk.computer_clutch = std::ref(computer_clutch); // (by reference: a copy of the captures is an allocation a car a step)
+            hk.computer_outputs = std::ref(computer_outputs);
             hk.ground = [&](const F p[3]) {
                 rules::GroundAnswer a;
                 GroundHit h;

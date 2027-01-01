@@ -354,7 +354,7 @@ RaceInput modern_input(const PadState& menu, const PadState& race) {
 }
 
 RaceInput read_player(const gt3r::InputManager& input, int player, const WheelSettings& wheel, Mode mode) {
-    const PortConfig config; // (the game's own assignments; a saved game's are not read)
+    static const PortConfig config; // (the game's own assignments; a saved game's are not read; made once: four lists of names)
     const PadState &menu = input.pad(player), &race = input.race_pad(player);
     const bool nitrous = nitrous_held(input, player);
     const auto finish = [&](RaceInput in) {
