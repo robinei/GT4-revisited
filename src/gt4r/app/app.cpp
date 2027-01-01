@@ -59,6 +59,10 @@ extern const unsigned char kAppIconPng[];
 extern const std::size_t kAppIconPng_size;
 } // namespace icon_data
 
+#if defined(__vita__)
+void vita_log_clocks(); // (vita_params.cpp)
+#endif
+
 namespace {
 
 // The window's (and on macOS the Dock's) icon, from the packages' own picture reduced to 256 px. Packaged builds have a bundle
@@ -162,6 +166,9 @@ bool App::init(int argc, char** argv) {
         SDL_CreateDirectory(dir.c_str());
         gt3r::log_file::open(dir);
     }
+#if defined(__vita__)
+    vita_log_clocks(); // (vita_params.cpp)
+#endif
     gt3r::flight_recorder::record("app", "init %s", GT4R_VERSION);
     if (const char* c = SDL_getenv("GT4R_CRASH_TEST")) gt3r::platform::crash_test(c); // throw | segv | abort
     const bool mobile = gt3r::platform::is_mobile();
