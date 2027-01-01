@@ -897,6 +897,7 @@ SDL_AppResult App::iterate() {
         touch_.controls().set_switches(!modal && top ? top->touch_switches() : gt3r::TouchSwitches{});
         touch_.update(dt, modal || !top || was_waiting || device_testing() ? gt3r::TouchLayout::None : top->touch_layout(), !modal && top && top->touch_fades(), *input_);
     }
+    const Uint64 touch_end = SDL_GetTicksNS();
     gt3r::PadState scripted = scripted_keys();
     if (back_pressed_) { // (Android's back button, this frame only)
         back_pressed_ = false;
@@ -939,7 +940,9 @@ SDL_AppResult App::iterate() {
 #if GT3R_XR
     if (xr_) xr_input(dt);
 #endif
+    const Uint64 input_update_start = SDL_GetTicksNS();
     input_->update(dt);
+    const Uint64 input_update_end = SDL_GetTicksNS();
     menu_dt_ = dt;
     if (was_waiting && !modal) pointer_.clear();
     pointer_actions_ = pointer_.take();
@@ -1149,6 +1152,9 @@ SDL_AppResult App::iterate() {
     if (double(end_ticks_ - before_present) / 1e6 > 250) LOG_WARN("Frame %d: presenting took %.0f ms", frame_, double(end_ticks_ - before_present) / 1e6);
     const gt3r::hitch::Phases phases{now, input_start, update_start, update_end, render_start, before_present};
     if (phases.slow()) LOG_WARN("%s", phases.warning(frame_, gt3r::hitch::work).c_str());
+    frame_log_.frame({now, input_start, touch_end, input_update_start, input_update_end, update_start, update_end, render_start,
+                      before_present, SDL_GetTicksNS()},
+                     gt3r::hitch::work);
     memory_log_.frame(end_ticks_);
     if (quit_ && benchmark_ && !benchmark_->valid()) return SDL_APP_FAILURE; // (the result is still written: shutdown)
     return quit_ ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;

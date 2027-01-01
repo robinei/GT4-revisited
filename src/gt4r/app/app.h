@@ -13,6 +13,7 @@
 #include "audio/audio_engine.h"
 #include "base/config.h"
 #include "gt4r/app/benchmark.h"
+#include "gt4r/app/frame_log.h"
 #include "gt4r/app/performance_hint.h"
 #include "gt4r/app/touch_top.h"
 #include "gt4r/app/unseen_window.h"
@@ -471,6 +472,7 @@ private:
     gt3r::render::ThermalGovernor thermal_;
     bool thermal_on_ = false;
     bool race_logging_ = false;
+    FrameLog frame_log_; // (app/frame_log.h)
     gt3r::render::RaceDiagnostics race_diagnostics_;
     float thermal_top_hz_ = 0;    // the player's preferred refresh, independent of thermal control
     float thermal_hz_asked_ = -1; // the display mode last asked for (0: the system's choice)
