@@ -275,16 +275,19 @@ From a survey of what GT4 uses of the renderer (`render/` as called from `src/gt
   throttle) to compare builds.
 - The menu car stage (`draw_to` and the blur) is not seen yet: no scripted route reaches a car page without a GT mode
   save.
-- Not yet on the Vita: gamma, reading the picture back (photos), the photo modes' accumulation.
+- User data (config.ini, args.txt, logs, saves) lives in `ux0:data/gt4r/`, beside the disc image.
+- The players start on the original race layout (no analog triggers on the Vita): Cross and Square or the right stick
+  for the pedals, the left stick or the d-pad to steer.
+- The CPU, bus and GPU run at 444, 222 and 222 MHz (166 the GPU crossbar), set at start-up.
+- Vita3K: turn `disable-surface-sync` off in its `config.yml`. Then the environment cube reflects in place (no
+  `GT3R_GXM_CUBE_COPY`) and `--shot <ux0:path> --shot-frame N` saves the frame exactly, matching the desktop's frame N.
+- On the device (2027-01-01): the environment cube reflects correctly; the frame rate is far below 60.
+- Not yet on the Vita: gamma, the photo modes' accumulation.
 
 ## To confirm on the device
 
 What Vita3K cannot settle, to check on a real Vita (and strike off here):
 
-- **Car reflections sampled in place.** The environment cube's faces are drawn into the cube's own memory (swizzled
-  surfaces) and sampled there. Vita3K samples such a texture from its own copy of one surface, so there the cube is
-  copied first (`--env GT3R_GXM_CUBE_COPY=1` in `args.txt`); the device should reflect the course without it. The
-  copy reads uncached memory: never on the device.
 - **Equal-depth second passes.** The reflection and decal passes pass on equal depth with another vertex program than
   the first pass; psp2cgc's `-invpos` should make them agree (they did in Vita3K).
 - **The fade's dither and `FACE`.** The fragment programs take `WPOS`'s y as growing downwards and `FACE > 0` as the
@@ -297,6 +300,7 @@ What Vita3K cannot settle, to check on a real Vita (and strike off here):
   draw took 40 ms against 23 without it in Vita3K, which is no measure): time it in a race.
 - **Palette edges.** Mip levels are quantized to the level-0 palette with alpha weighing 16 times a colour channel,
   so cut-outs keep their edges (dark fringes round the tyres otherwise): check the tyres and fences at a distance.
+- **Photos.** `read_picture` reads the view's target after the GPU finishes: save a photo from the photo mode.
 - **The rounding mode** (assumed to pass: stage 0).
 
 ## Working on the fork
