@@ -6364,6 +6364,11 @@ public:
     bool leaves_scene_out() const override { return race_ && !race_->picture_drawn(); }
 
     void update(App& app, double dt) override {
+        on_stack_ = true;
+        if (leave_first_) { // (leave_to_menus from the constructor: this screen goes, now that it is the one on the stack)
+            if (!std::exchange(gone_, true)) app.pop();
+            return;
+        }
         // (The time from the last frame's drawing to this update: its present and the events.)
         if (render_end_ns_) outside_ns_ = SDL_GetTicksNS() - render_end_ns_;
         // The photo modes' and the video export's hints: a pad's buttons where player 1 plays with one (a phone's too).
@@ -6855,6 +6860,7 @@ public:
 
     void render(App& app, Ui& ui) override {
         free_photo_hint_ = {}, export_hint_ = {}; // (drawn again below where they are shown)
+        if (leave_first_) return; // (on its way back to the menus: not Drive's lists for a frame)
         if (!race_) {
             prepare_lists();
             drive_lists_.draw(ui, error_);
@@ -9447,7 +9453,11 @@ private:
             if (!menus_->finished()) menus_->finish();
         }
         report();
-        app.pop();
+        // From a constructor (a race of the menus that did not load) the screen is not on the stack yet: a pop now would
+        // take the screen that made it, the menus' own, and this one would go on over their runtime gone (menus_ dangling:
+        // its destructor's report() then read the log of freed menus). It leaves in its first update instead.
+        if (on_stack_) app.pop();
+        else leave_first_ = true;
     }
 
     // A mod event's race's grid (db::ModRaceRules): the opponents in their pool's order from the front, leaving the player's
@@ -10011,6 +10021,10 @@ private:
         } catch (const std::exception& e) {
             error_ = e.what();
             LOG_WARN("Drive: %s", e.what());
+            // No race is left of a start that failed: every caller takes `!race_` for it. (One that failed past the race's
+            // own making, its display's or the online session's out of memory, left a race without them to be run and drawn.)
+            prologue_hud_.reset(), hud_.reset();
+            if (race_) online_.reset(), race_.reset();
         }
     }
 
@@ -10296,6 +10310,8 @@ private:
         }
     }
     menu::Runtime* menus_ = nullptr;    // the race's menus run on these (from the menus that asked)
+    bool on_stack_ = false; // updated once: app.pop() takes this screen
+    bool leave_first_ = false, gone_ = false; // leave_to_menus before that: the screen leaves in its first update
     OptionsTiles options_tiles_;        // the Options' Screen and Settings tiles there
     double grid_time_ = 0;              // since the race's page opened: a bigger field's rows shown in turn (menu/grid_rows.h)
     std::unique_ptr<menu::Runtime> own_menus_; // a scripted run's
