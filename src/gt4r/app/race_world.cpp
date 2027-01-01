@@ -3147,6 +3147,9 @@ void RaceWorld::draw_view(Ui& ui, render::View3D& view3d, const SDL_FRect& rect,
     }
     if (export_width_ > 0 && export_height_ > 0 && &view3d == m.views[0].view.get()) o.fixed_width = export_width_, o.fixed_height = export_height_;
     if (!scene.drawn) return;
+    // Shown only, not read back (a lens's pictures are: the photos, the exports): the Vita draws a whole-screen view
+    // straight into the display's buffer (render::DrawOptions::direct; nothing changes elsewhere).
+    o.direct = !lens_;
     view3d.draw(ui.renderer(), rect, pose.view, proj, pose.eye, m.items, o);
     if (wet_items) m.items.erase(m.items.begin() + std::ptrdiff_t(scene.wet_at), m.items.begin() + std::ptrdiff_t(scene.wet_at + wet_items));
 }
