@@ -3514,7 +3514,9 @@ void RaceWorld::render_mirror(Ui& ui, const SDL_FRect& rect, std::span<const rac
     const render::Mat4 view = render::scale({1, 1, -1}) * pose.view;
     SDL_SetRenderDrawColor(ui.renderer(), 0, 0, 0, 255);
     SDL_RenderFillRect(ui.renderer(), &rect);
+    const Uint64 t0 = SDL_GetTicksNS();
     v.mirror->draw(ui.renderer(), rect, view, proj, pose.eye, m.mirror_items, o);
+    gt3r::hitch::work.mirror_ms += double(SDL_GetTicksNS() - t0) / 1e6;
     // Its frame: a thin light edge (❓ judged from the original's in-car view).
     SDL_SetRenderDrawColor(ui.renderer(), 200, 200, 200, 255);
     SDL_RenderRect(ui.renderer(), &rect);
