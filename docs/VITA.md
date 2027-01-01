@@ -216,14 +216,15 @@ From a survey of what GT4 uses of the renderer (`render/` as called from `src/gt
   `Uploader`, `wrap_texture`), `GpuModel` (built from a `scene::Model`, or prepared on a thread and finished in steps;
   vertex, geometry and palette updates) and `ScreenBatch`, `GammaPass`.
 - **Same headers, the Vita's own implementations.** On the Vita, CMake builds `render/gxm/*_gxm.cpp` in place of
-  `gpu_context.cpp`, `gpu_model.cpp`, `view3d.cpp`, `gamma_pass.cpp` and the desktop-only passes (Cinema, ray tracing,
-  mod shaders, OpenGL ES). The classes keep their public API; each gets one hook, `struct Native;
-  std::unique_ptr<Native> native_;`, for the Vita's state, and the desktop's private members sit unused there.
-  - The code in those files that is not about the GPU (culling, LOD choice, pass classification, the planning in
-    `View3D::encode`, model preparation) moves to shared files, so the GS's behaviour is one body of code. Only about 20
-    calls in `encode` are SDL_GPU: the Vita's `encode` makes the same decisions and issues GXM calls.
-  - `SDL_GPUTexture*` and the other SDL_GPU pointers in the headers stay as opaque handles: the Vita's objects behind
-    them are its own. (A rename to `render::` types can come later; it changes nothing at run time.)
+  `gpu_context.cpp`, `view3d.cpp`, `gamma_pass.cpp` and the desktop-only passes (Cinema, mod shaders, OpenGL ES;
+  `GT3R_VITA_DESKTOP_GPU_SOURCES` in `cmake/Vita.cmake`). The classes keep their public API and members.
+  - The code in those files that is not about the GPU (culling, LOD choice, pass classification, model preparation,
+    `GpuModel` whole, which makes its buffers through `GpuContext`) moved to shared files, so the GS's behaviour is one
+    body of code. `View3D::encode` itself is shared: it draws through a `PassEncoder` (`render/pass_encoder.h`), inline
+    forwards to SDL_GPU on the desktop and to GXM on the Vita (`render/gxm/pass_encoder_gxm.h`), so neither pays for
+    the other.
+  - SDL never defines `SDL_GPUTexture`, `SDL_GPUBuffer`, `SDL_GPUSampler` or `SDL_GPUGraphicsPipeline`, so on the Vita
+    the engine defines them as its GXM objects (`render/gxm/gpu3d.h`): the headers' pointers are typed, with no casts.
 - **The app's own SDL_GPU calls** (menu car stages, face targets, gap icons, batches, `SDL_WaitForGPUIdle`: about 10
   sites in `src/gt4r/app`) go through `GpuContext` helpers: `create_target`, `release_texture`, a batch begun and
   submitted. Desktop behaviour unchanged; upstreamable.
@@ -232,19 +233,32 @@ From a survey of what GT4 uses of the renderer (`render/` as called from `src/gt
 - **The tier:** the Vita's `GpuContext` reports what it has: no Cinema, no HDR, no half samples, no off-screen
   particles, no mod shaders, stencil yes. Every existing gate then leaves those out.
 - **The Vita's data:**
-  - Vertices: position `float3`, normal `s8x4` (lit models only), UV `half2`, colour `u8x4`: 20 to 24 bytes, not 36.
-    16-bit indices per mesh. Written once into GPU-visible memory, no staging.
+  - Vertices: position `float3`, normal `s8x4`, UV `float2` (half is too coarse for tiled UVs), colour `u8x4`: 28
+    bytes, not 36, compacted as they are written into GPU-visible memory, no staging.
   - Textures: first the existing block compression (GXM samples BC1/BC2/BC3), then the GS's own CLUT textures kept as
     P4/P8 with their palette (the decoders keep the indices; CLUT animation becomes a palette write).
   - No CPU copies of GPU data: the guard band's positions are the one copy kept (as `keep_geometry` asks), as positions.
-- **Shaders:** Cg written for the Vita, with uniforms laid out for it, a few variants (unlit, GT lighting, environment
-  map, alpha test), not ports of `model.vert`/`model.frag`'s desktop variants.
+- **Shaders:** `model.vert` and `model.frag` ported to Cg (`render/gxm/shaders/model_v.cg`, `model_f.cg`), in the
+  desktop's variants less those the tier lacks, their uniform buffers the C++ structs' layout, so `encode`'s pushes
+  are the desktop's bytes.
 - **Order of work:**
   1. Desktop: the `GpuContext` helpers for the app's SDL_GPU sites; the shared code moved out of the four files; the
      `native_` hooks. Pictures and tests unchanged.
   2. Vita: `GpuContext` and `GpuModel` on the GXM device; `View3D::draw` for opaque and blended passes, fog, GT
      lighting; a course in a race. Then the car reflections (stencil), the wet road, mirrors, env cube.
   3. Replay and photo effects (depth of field, haze, vignette, accumulation) last, each with its budget.
+
+## Stage 3 so far (2027-01-01)
+
+- The 2D renderer is GXM (`render/gxm/renderer2d.cpp` behind SDL's renderer calls), at 60 FPS in the menus.
+- The native 3D draws a race: Tsukuba with six cars, textured, lit, depth-tested and culled, under the HUD, in
+  Vita3K. `args.txt` in the user data (one argument a line) scripts a run: `--visible`, `--screen race`,
+  `--keys wait120,cross,wait900,gas=1`.
+- Memory after the race loads: the heap has 90 MiB in use (215 MiB taken of its 256 MiB); the GXM pools get 88 MiB
+  of CDRAM and 24 MiB of main memory, with 16 MiB left for threads' stacks. The textures are uncompressed RGBA8: the
+  GS's P4/P8 textures kept paletted (GXM samples them natively) are the next saving, 4 to 8 times.
+- Not yet on the Vita: the guard band's clipped pieces, the environment cube and car reflections, off-screen renders
+  (mirrors, menu stages), blur, gamma, mips, the photo modes.
 
 ## Working on the fork
 
