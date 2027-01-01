@@ -305,6 +305,38 @@ From a survey of what GT4 uses of the renderer (`render/` as called from `src/gt
   `strtof`. The 2D itself is light there (55 draws, 1,400 vertices, no texture writes) and the GPU idle.
 - Not yet on the Vita: gamma, the photo modes' accumulation.
 
+## On the device (2027-01-01)
+
+- **Testing over the network.** The device runs an extended vitacompanion: FTP on port 1337, commands on 1338
+  (`launch GT4R00000`, `quit all`, `nosleep on`, `screen on`, `press cross`/`release cross`, `screenshot` into
+  `ux0:picture/SCREENSHOT/<dir>/`).
+  - A new build goes up as `ux0:app/GT4R00000/eboot.bin`, a run's arguments as `ux0:data/gt4r/args.txt`.
+  - A scripted run needs `--visible`. Without it, the run reads every frame back from the GPU.
+  - On the device, the Drive picker needs about 900 frames before a scripted `cross`.
+  - The log is readable while the game runs; crash dumps land in `ux0:data/`.
+  - `GT4R_WATCHDOG=<seconds>` stops a hung run with a core dump of every thread.
+- **Two crashes fixed.**
+  - **GPU crash at a license test's end.** The view's target was remade at a new size and freed the off-screen slots,
+    including the wet road's picture, which was already in the frame's items. The dump showed texture reads past the
+    video pool's end.
+  - **Out of memory in paris_rally's attract demo.** The load peaked above the 256 MiB heap. The failed race screen
+    then read freed menus.
+- **Screen off.** With the screen off, the display gives no vertical blanks, and a run nobody touched stopped for
+  good. The game now ticks the power every second.
+- **Memory.** The heap is 272 MiB; the GPU's main-memory pool keeps its 8 MiB least and stays unused.
+  - Load peaks: tsukuba 229 → 140 MiB; paris_rally 255 of 272.
+  - paris_rally's live set is 141 MiB.
+- **A race's frame (tsukuba, six cars, chase view, 960 × 544):** 18–20 fps, GPU-bound.
+  - Flips come at 3–4 vblanks, about 50 ms of GPU a frame.
+  - CPU per frame: race steps 12 ms, draw 18 ms (the guard band search 3.9 → 3.0 ms with NEON), scene setup 3 ms.
+  - The branchless fast shaders took the frame interval from 57.3 to 53.3 ms.
+  - Sorting the scenery gave about 1 fps; drawing straight into the display, nothing measurable.
+  - paris_rally (552k triangles, 256 meshes drawn) runs at 11–14 fps.
+- **The menus.** Gran Turismo mode's map runs at a steady 33 fps, CPU-bound (update 13 ms, render 15 ms) with the GPU
+  idle.
+- **Next.** Shaders by intent: keep every effect, skip the GS's arithmetic, with a switch back to the exact ones. Then
+  the simulation on a second core, the reflection from three panels as GT4 draws it, and the menu's CPU.
+
 ## To confirm on the device
 
 What Vita3K cannot settle, to check on a real Vita (and strike off here):
@@ -323,10 +355,8 @@ What Vita3K cannot settle, to check on a real Vita (and strike off here):
   so cut-outs keep their edges (dark fringes round the tyres otherwise): check the tyres and fences at a distance.
 - **Photos.** `read_picture` reads the view's target after the GPU finishes: save a photo from the photo mode.
 - **The rounding mode** (assumed to pass: stage 0).
-- **Input's cost.** The `Frames:` lines' `input` should be well under a millisecond now (5.2 ms before).
 - **The menus' frame rate.** Gran Turismo mode's map was slow on the device: the `Frames:` lines there (update and
   render) after the text layouts are kept.
-- **The clocks** (`Clocks:` at start-up: 444, 222, 222, 166, set results 0).
 - **Where the race frame goes.** The `Frames:` lines in a race at 444 MHz: update (race steps), scene setup and draw
   (CPU), and present (waiting on the GPU or the display) say which side to work on.
 
