@@ -159,14 +159,18 @@ static void reflection_sky_lids_first(scene::Model& m, const std::string& label)
 }
 
 std::unique_ptr<render::GpuModel> CourseScene::build(render::GpuContext& ctx, int slot, const std::string& label, bool keep,
-                                                     bool sheen, scene::Model* out, AnimatedSet* animated, bool cluts,
-                                                     void (*adjust)(scene::Model&, const std::string&)) {
-    return build_set(ctx, file_.section(data_, slot), label, keep, sheen, out, animated, cluts, adjust);
+                                                     bool sheen, const ReadModel& read, AnimatedSet* animated, bool cluts,
+                                                     void (*adjust)(scene::Model&, const std::string&), bool occlude) {
+    return build_set(ctx, file_.section(data_, slot), label, keep, sheen, read, animated, cluts, adjust, occlude);
 }
 
+// A set is held in one form at a time where it can be: its GTM1 block goes once the model is built of it, the model's
+// meshes once the GPU's buffers are made of them (GpuModel's), its texels once they are uploaded and the occluder has its
+// cut-outs' alpha. Kept to the end of the course's load instead, a city course's scenery stood in four forms at once
+// (Paris: 220 MiB of them, docs/VITA.md "Load memory").
 std::unique_ptr<render::GpuModel> CourseScene::build_set(render::GpuContext& ctx, ByteSpan s, const std::string& label, bool keep,
-                                                         bool sheen, scene::Model* out, AnimatedSet* animated, bool cluts,
-                                                         void (*adjust)(scene::Model&, const std::string&)) {
+                                                         bool sheen, const ReadModel& read, AnimatedSet* animated, bool cluts,
+                                                         void (*adjust)(scene::Model&, const std::string&), bool occlude) {
     const bool gtm1 = gt3r::has_magic(s, "GTM1"); // (Prologue's courses in Gran Turismo 3's table)
     if (!mdls::is_mdls(s) && !gtm1) return nullptr;
     // Scenery as the shared engine decodes its own: the programs' render state kept, cut-out
@@ -185,12 +189,18 @@ std::unique_ptr<render::GpuModel> CourseScene::build_set(render::GpuContext& ctx
     if (gtm1) animated = nullptr;
     AnimatedModels::Making moving_models;
     if (animated) moving_models = AnimatedModels::begin(s, sc.color_scale, o);
-    const Bytes block = gtm1 ? Bytes(s.begin(), s.end()) : mdls::to_gtm1(s, nullptr, sc);
-    const gt3r::gtm1::Gtm1 g = gt3r::gtm1::Gtm1::parse(block);
+    // With tight memory the animated models are made before the set's own model, not beside or after it: each batch of
+    // them converts the set again (two at once: 50 MiB on Paris, which stood beside the scenery's 90).
+    if (animated && kTightMemory) moving_models.wait();
     std::vector<gt3r::gtm1::ClutSet> clut_sets;
-    if (cluts) o.clut_sets = &clut_sets;
-    scene::Model m = gt3r::gtm1::build_model(g, o, label);
-    o.clut_sets = nullptr;
+    scene::Model m;
+    {
+        const Bytes block = gtm1 ? Bytes(s.begin(), s.end()) : mdls::to_gtm1(s, nullptr, sc);
+        const gt3r::gtm1::Gtm1 g = gt3r::gtm1::Gtm1::parse(block);
+        if (cluts) o.clut_sets = &clut_sets;
+        m = gt3r::gtm1::build_model(g, o, label);
+        o.clut_sets = nullptr;
+    }
     if (!gtm1) {
         // The reflecting shapes' strength: the course's (Env0 +0x34, and by the angle +0x34 x +0x30); no course's
         // program sets its own.
@@ -230,15 +240,23 @@ std::unique_ptr<render::GpuModel> CourseScene::build_set(render::GpuContext& ctx
         }
     }
     if (adjust) adjust(m, label);
+    if (read) read(m);
+    std::vector<scene::Texture> textures; // (the occluder's: the texels are the model's, shared)
+    if (occlude) textures = m.textures;
     std::unique_ptr<render::GpuModel> gpu;
-    if (!m.meshes.empty()) gpu = std::make_unique<render::GpuModel>(ctx, m, keep);
+    if (!m.meshes.empty()) gpu = std::make_unique<render::GpuModel>(ctx, std::move(m), keep);
     clut_animations_.add(gpu.get(), std::move(clut_sets));
-    if (out) *out = std::move(m);
+    m = {};
+    // The triangles the model had, from the buffers' contents the GPU's model keeps (`keep`): the same ones, in its order.
+    if (occlude && gpu) occluder_.add(*gpu, 0, &textures);
     return gpu;
 }
 
 CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const std::string& name, int section)
-    : data_(course_file.begin(), course_file.end()), file_(course::CourseFile::parse(data_)) {
+    : CourseScene(ctx, Bytes(course_file.begin(), course_file.end()), name, section) {}
+
+CourseScene::CourseScene(render::GpuContext& ctx, Bytes&& course_file, const std::string& name, int section)
+    : data_(std::move(course_file)), file_(course::CourseFile::parse(data_)) {
     const ByteSpan env = file_.section(data_, course::kSlotEnv);
     env_ = gt3r::race::SunParams::from_env0(env);
     color_scale_ = course::scenery_color_scale(env);
@@ -246,10 +264,8 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const st
     smoke_division_ = course::smoke_picture_division(env);
     if (std::optional<course::Runway> road = course::course_road(file_, data_)) road_ = std::move(*road); // (RNW4, or Prologue's GTRW)
 
-    scene::Model scenery;
-    scenery_ = build(ctx, course::kSlotWorld, name + "/scenery", true, true, &scenery, &animated_, true, coverage_cut_outs);
-    if (!scenery_) throw FormatError("The course has no scenery.");
-    {
+    // What the course keeps of the scenery's model, read before the model goes to the GPU and is let go.
+    const auto read_scenery = [&](const scene::Model& scenery) {
         std::vector<u8> have;
         auto add_node = [&](int node) {
             if (node < 0 || node > 0xFFFF) return;
@@ -273,10 +289,8 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const st
                     if (v.pos[k] > info.mx[k]) info.mx[k] = v.pos[k];
                 }
         }
-    }
-    stats_.models = scenery.meshes.size();
-    stats_.textures = scenery.textures.size();
-    {
+        stats_.models = scenery.meshes.size();
+        stats_.textures = scenery.textures.size();
         // What a car's sides reflect without a reflection picture: the scenery's mean color.
         double acc[3] = {}, n = 0;
         for (const scene::Mesh& m : scenery.meshes)
@@ -294,22 +308,20 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const st
             }
         if (n > 0)
             for (int k = 0; k < 3; ++k) ground_[k] = float(acc[k] / n);
-    }
-    occluder_.add(scenery);
-    scenery = {};
+    };
+    scenery_ = build(ctx, course::kSlotWorld, name + "/scenery", true, true, read_scenery, &animated_, true, coverage_cut_outs, true);
+    if (!scenery_) throw FormatError("The course has no scenery.");
 
-    scene::Model backdrop;
-    backdrop_ = build(ctx, course::kSlotFar, name + "/backdrop", true, true, &backdrop, nullptr, true, coverage_cut_outs);
-    occluder_.add(backdrop);
+    backdrop_ = build(ctx, course::kSlotFar, name + "/backdrop", true, true, nullptr, nullptr, true, coverage_cut_outs, true);
     try {
         occluder_job_ = std::async(std::launch::async, [this] { occluder_.build(); });
     } catch (const std::system_error&) {
         occluder_.build(); // (no thread to be had)
     }
 
-    scene::Model sky;
-    sky_ = build(ctx, course::kSlotSky, name + "/sky", false, false, &sky, &animated_sky_, true, coverage_cut_outs);
-    if (sky_ || animated_sky_.gpu) {
+    // The sky's colors, of its model's texels (a sky drawn: still shapes, or animated ones).
+    const auto read_sky = [&](const scene::Model& sky) {
+        if (sky.meshes.empty() && !animated_sky_.gpu) return;
         auto mean_rows = [&](float out[3], bool lower) {
             double acc[3] = {}, n = 0;
             for (const scene::Texture& t : sky.textures)
@@ -324,7 +336,8 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan course_file, const st
         };
         mean_rows(horizon_, true);
         mean_rows(sky_rgb_, false);
-    }
+    };
+    sky_ = build(ctx, course::kSlotSky, name + "/sky", false, false, read_sky, &animated_sky_, true, coverage_cut_outs);
     mirror_sky_ = build(ctx, course::kSlotMirrorSky, name + "/mirror_sky", false, false);
     if (road_.gtrw) line_ = build(ctx, course::kSlotCourseLine, name + "/line", false, false), line_in_mirror_ = true; // (Gran Turismo 4 does not draw the slot)
     after_ = build(ctx, course::kSlotAfter, name + "/after", false, false);

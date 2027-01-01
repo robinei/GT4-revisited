@@ -140,6 +140,12 @@ public:
         *beside_ = false;
         return made_.get();
     }
+    // Waits until it is made (made here when no thread is making it), for a caller that will not decode beside it: get()
+    // then returns at once.
+    void wait() {
+        *beside_ = false;
+        if (made_.valid()) made_.wait();
+    }
 
 private:
     friend class AnimatedModels;

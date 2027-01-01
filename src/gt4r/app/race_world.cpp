@@ -114,14 +114,16 @@ struct CarJob {
 
 // The race's cars, their shapes decoded on a few threads as soon as each one's files are read, while the main thread goes on to
 // the course; each is handed to the GPU as it is taken. Every car may be decoded before the first is taken, so all of them can
-// be held at once in the form that is not yet on the GPU.
+// be held at once in the form that is not yet on the GPU: some 14 MiB a car, six cars' 87 MiB beside the course being built.
+// Where memory is tight (race::kTightMemory) only kHeld of them are, decoded or being decoded: the threads wait for the
+// cars before to be taken.
 class CarJobs {
 public:
     explicit CarJobs(render::GpuContext& gpu) : gpu_(gpu) {}
     ~CarJobs() {
         {
             std::lock_guard lock(mutex_);
-            next_ = ready_, closed_ = true; // (a load given up: the cars not begun stay unmade)
+            next_ = ready_, closed_ = given_up_ = true; // (a load given up: the cars not begun stay unmade)
         }
         more_.notify_all();
         threads_.clear(); // (they end before what they read)
@@ -156,10 +158,15 @@ public:
         more_.notify_all();
     }
 
-    // Car `at`, on the GPU. While it is not ready this thread makes cars too.
+    // Car `at`, on the GPU. While it is not ready this thread makes cars too. (The cars are taken in their order.)
     std::unique_ptr<race::CarVisual> take(size_t at) {
         CarJob& j = *jobs_[at]; // (the job itself stays: its thread may still be on its way out of the promise)
         std::future<std::unique_ptr<race::CarVisual>> made = j.made.get_future();
+        {
+            std::lock_guard lock(mutex_);
+            taking_ = std::max(taking_, at + 1); // (this car is wanted now: one more may be begun)
+        }
+        more_.notify_all();
         while (made.wait_for(std::chrono::seconds(0)) != std::future_status::ready && make_next(false)) {}
         std::unique_ptr<race::CarVisual> car = made.get();
         car->upload();
@@ -176,8 +183,8 @@ private:
         CarJob* j;
         {
             std::unique_lock lock(mutex_);
-            if (wait) more_.wait(lock, [this] { return next_ < ready_ || closed_; });
-            if (next_ >= ready_) return false;
+            if (wait) more_.wait(lock, [this] { return given_up_ || (next_ < ready_ ? room() : closed_); });
+            if (next_ >= ready_ || !room()) return false;
             j = jobs_[next_++].get();
         }
         try {
@@ -192,8 +199,13 @@ private:
     std::vector<std::unique_ptr<CarJob>> jobs_;
     std::mutex mutex_; // jobs_ and the counts
     std::condition_variable more_;
+    // The cars held that no one has taken (decoded, or being decoded): all of them, but with tight memory kHeld beside the
+    // one being taken.
+    static constexpr size_t kHeld = 1;
+    bool room() const { return !race::kTightMemory || next_ < taking_ + kHeld; }
     size_t next_ = 0, ready_ = 0;
-    bool closed_ = false;
+    size_t taking_ = 0; // the cars taken, the one being taken among them
+    bool closed_ = false, given_up_ = false;
     std::vector<std::future<void>> threads_;
 };
 
@@ -340,14 +352,15 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup, RaceParts kept) : app_(a
     if (course_) course_->begin_again();
     // The course the menus had read and built ahead, or still are; else read and built here.
     const std::unique_ptr<race::CourseJob> ahead = course_ ? nullptr : app.course_ahead().take(app.vfs(), setup.course, setup.section);
-    std::shared_ptr<const Bytes> course = ahead ? ahead->file() : nullptr;
-    if (!course && !course_)
-        if (std::optional<Bytes> file = app.vfs()->read("crs/" + setup.course)) course = std::make_shared<const Bytes>(std::move(*file));
-    if (!course_ && (!course || !course::CourseFile::looks_like_course(*course))) throw FormatError("There is no course file crs/" + setup.course + ".");
+    const std::shared_ptr<const Bytes> ahead_file = ahead ? ahead->file() : nullptr;
+    std::optional<Bytes> read_file; // read here: the scene's own bytes once it is built (CourseScene's Bytes&&), no copy of them
+    if (!ahead_file && !course_) read_file = app.vfs()->read("crs/" + setup.course);
+    const ByteSpan course = ahead_file ? ByteSpan(*ahead_file) : read_file ? ByteSpan(*read_file) : ByteSpan{};
+    if (!course_ && !course::CourseFile::looks_like_course(course)) throw FormatError("There is no course file crs/" + setup.course + ".");
     if (setup.entries.empty()) throw FormatError("A race needs a car.");
     float reflection_c0 = -1, reflection_c1 = 0;
     {
-        const ByteSpan env = course_ ? course_->section(course::kSlotEnv) : course::CourseFile::parse(*course).section(*course, course::kSlotEnv);
+        const ByteSpan env = course_ ? course_->section(course::kSlotEnv) : course::CourseFile::parse(course).section(course, course::kSlotEnv);
         night_ = env.size() >= 0x14 && (rd32(env, 0x10) & 0x8000) != 0;
         // The cars' reflection passes are weighted by the course's factors (0x397CE0 sets the draw's: C0 = +0x34,
         // C1 = +0x34 x +0x30).
@@ -522,7 +535,10 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup, RaceParts kept) : app_(a
         while (!ahead->ready() && jobs.help()) {}
         course_ = ahead->scene();
     }
-    if (!course_) course_ = std::make_unique<race::CourseScene>(gpu, *course, setup.course, setup.section);
+    if (!course_)
+        course_ = read_file ? std::make_unique<race::CourseScene>(gpu, std::move(*read_file), setup.course, setup.section)
+                            : std::make_unique<race::CourseScene>(gpu, course, setup.course, setup.section);
+    read_file.reset();
     // The course's glow filter (Env0 +0x1750); Prologue's program reads none of it.
     if (!(app.db() && app.db()->prologue())) glow_ = race::GlowFilter::from_env(course_->section(course::kSlotEnv));
     if (glow_) LOG_INFO("Course: glow filter a %.2f, radius %.4f of the diagonal, %d x %d points, sum %.3f, gain %.3f", glow_->threshold, glow_->radius, glow_->samples, glow_->samples, glow_->sum, glow_->gain);

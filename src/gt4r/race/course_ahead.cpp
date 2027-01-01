@@ -83,7 +83,7 @@ void CourseJob::drop() {
 }
 
 void CourseAhead::want(const gt3r::Vfs* vfs, gt3r::render::GpuContext* gpu, std::string course) {
-    if (!vfs || !gpu || course.empty()) return;
+    if (!vfs || !gpu || course.empty() || kTightMemory) return;
     constexpr int kNoSection = -1; // (a license test's and a mission's are known only to their race)
     const auto begun = [&] { return job_ && !job_->dropped_ && &job_->vfs_ == vfs && job_->course_ == course && job_->section_ == kNoSection; };
     // The one there, by the label it was asked for: before the disc is asked, as this is called every frame.

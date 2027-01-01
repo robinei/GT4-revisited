@@ -20,13 +20,31 @@
 #include "render/view3d.h"
 
 #include <array>
+#include <functional>
 #include <future>
 #include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+// Memory is tight (the Vita's 256 MiB heap, which never shrinks: docs/VITA.md "Load memory"): a race's load then holds as
+// little at once as it can, and takes longer for it.
+// - No course is built ahead (race/course_ahead.h): built on its thread, all of it waits for the race's load in the form
+//   that is not yet on the GPU, beside the menus.
+// - The cars are decoded as they are taken (race_world.cpp's CarJobs), not all of them beside the course.
+// - A set's animated models are made before its own model, not beside it (CourseScene::build_set).
+// -DGT4R_TIGHT_MEMORY=1 builds any platform's game so, to measure it there.
+#if !defined(GT4R_TIGHT_MEMORY)
+#if defined(__vita__)
+#define GT4R_TIGHT_MEMORY 1
+#else
+#define GT4R_TIGHT_MEMORY 0
+#endif
+#endif
+
 namespace gt4r::race {
+
+inline constexpr bool kTightMemory = GT4R_TIGHT_MEMORY != 0;
 
 struct CarLight;
 namespace render = gt3r::render;
@@ -101,6 +119,8 @@ public:
     // Builds the models from a course file's bytes; `section` the race's road section (a license test's, a mission's: its own
     // cones and gates are placed too), -1 none. Throws FormatError.
     CourseScene(render::GpuContext& ctx, ByteSpan course_file, const std::string& name, int section = -1);
+    // The same, the file's bytes becoming the scene's own (no second copy of a course's 8 to 12 MB beside the caller's).
+    CourseScene(render::GpuContext& ctx, Bytes&& course_file, const std::string& name, int section = -1);
     ~CourseScene();
 
     // A race's view, its mirror; a split screen's half and its mirror (their own lists: slots 4 and 7); the race view with
@@ -231,12 +251,16 @@ private:
     // The scenery's animated models in `nodes` (null: all of them) shaped and in animated_.gpu, with those made before this frame.
     void make_animated(const std::vector<u16>* nodes) const;
     // `cluts`: the set's color animations are played (clut_animations_). `adjust`: run on the built model before it is uploaded.
+    // `read`: shown the built model (after `adjust`, without its animated models) before it is uploaded: the model is let
+    // go there, so what the caller keeps of it is taken here. `occlude`: its opaque triangles go into occluder_ (a set
+    // with `keep`: they are read from the uploaded model's geometry).
+    using ReadModel = std::function<void(const gt3r::scene::Model&)>;
     std::unique_ptr<render::GpuModel> build(render::GpuContext& ctx, int slot, const std::string& label, bool keep, bool sheen,
-                                            gt3r::scene::Model* out = nullptr, AnimatedSet* animated = nullptr, bool cluts = false,
-                                            void (*adjust)(gt3r::scene::Model&, const std::string&) = nullptr);
+                                            const ReadModel& read = nullptr, AnimatedSet* animated = nullptr, bool cluts = false,
+                                            void (*adjust)(gt3r::scene::Model&, const std::string&) = nullptr, bool occlude = false);
     std::unique_ptr<render::GpuModel> build_set(render::GpuContext& ctx, ByteSpan set, const std::string& label, bool keep, bool sheen,
-                                                gt3r::scene::Model* out = nullptr, AnimatedSet* animated = nullptr, bool cluts = false,
-                                                void (*adjust)(gt3r::scene::Model&, const std::string&) = nullptr);
+                                                const ReadModel& read = nullptr, AnimatedSet* animated = nullptr, bool cluts = false,
+                                                void (*adjust)(gt3r::scene::Model&, const std::string&) = nullptr, bool occlude = false);
 
     Bytes data_;
     course::CourseFile file_;
