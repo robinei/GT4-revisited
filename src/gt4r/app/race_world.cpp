@@ -3015,6 +3015,9 @@ void RaceWorld::draw_view(Ui& ui, render::View3D& view3d, const SDL_FRect& rect,
     // With tier3 (lights, materials, shadows, SSGI) the cars' lamps glow from their own shapes (CinemaPass's emissive
     // pass): their glows are not drawn, and the course's lamps keep their halos without their stars.
     const bool hdr_forward = o.cinema.tier3;
+    // The glows and the weather into m.overlay: here, or (the PS Vita with recording threads, render::View3D::draw_behind)
+    // while the view's scene is recorded on another core, the overlay read after it.
+    const auto add_glows = [&] {
     // What hides a glow: the scenery and the cars this view draws (their bodies and wheels), as the original's
     // occlusion test reads the finished picture. (The several-view draw tests none.)
     m.glow_blockers.clear();
@@ -3066,6 +3069,9 @@ void RaceWorld::draw_view(Ui& ui, render::View3D& view3d, const SDL_FRect& rect,
             ob.verts.swap(w.verts), ob.idx.swap(w.idx), ob.draws.swap(w.draws);
         }
     }
+    };
+    const bool glows_behind = scene.drawn && view3d.draw_behind();
+    if (!glows_behind) add_glows();
     o.overlay = &m.overlay;
     o.post_grade = grade_;
     race::apply_glow(o, glow_);
@@ -3167,6 +3173,7 @@ void RaceWorld::draw_view(Ui& ui, render::View3D& view3d, const SDL_FRect& rect,
     // straight into the display's buffer (render::DrawOptions::direct; nothing changes elsewhere).
     o.direct = !lens_;
     view3d.draw(ui.renderer(), rect, pose.view, proj, pose.eye, m.items, o);
+    if (glows_behind) add_glows(), view3d.finish();
     if (wet_items) m.items.erase(m.items.begin() + std::ptrdiff_t(scene.wet_at), m.items.begin() + std::ptrdiff_t(scene.wet_at + wet_items));
 }
 
