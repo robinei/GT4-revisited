@@ -377,6 +377,13 @@ From a survey of what GT4 uses of the renderer (`render/` as called from `src/gt
   host memory, so it never showed). Fixed, and brought up on the device in stages (`GT3R_GXM_RECORD=1`, `3`, `7` with
   `GT3R_GXM_SERIAL=1` and `GT3R_GXM_THREADS_LOG`): no warning, no hang. paris_rally went from 25-33 to 32-41 fps
   (render 27-37 to 21-28 ms); tsukuba stayed at 55-57, its main thread waiting about 9 ms for the view's list.
+- **Memory on the device** (02e27649 and the engine before it): paris_rally's heap after its load went from 244-255 to
+  233 of 272 MiB taken (at most 143 MiB in use while loading; one load had hung at 255 before), and its mean frame
+  from 29.5 to 27.8 ms; Grand Canyon now loads (226 MiB taken, 177 at most in use) and runs at 25-30 fps.
+- **A cross-frame cache of each static draw's worked-out state** (pipeline, samplers, uniform blocks; keyed by content)
+  was tried and dropped: on the desktop it cut the encoder's instructions by 22%, but on the device paris stayed at
+  28-29 ms and tsukuba's main-thread render went from 8-9 to 12-13 ms. The lookups cost the Vita's CPU what the
+  derivation did. The diff is kept in the scratchpad's agents/enccache.
 - **The opening and the backdrop** (4e013004) on the device: the opening's submit-to-flip went from 42 to 24 ms, a
   later tsukuba frame's from 16.4-17.3 to 13.5-14.2.
 - **paris_rally is GPU-bound too:** `GT3R_GXM_SERIAL` puts its GPU at about 30 ms a frame, 22 of them the main view.
