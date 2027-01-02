@@ -348,10 +348,38 @@ From a survey of what GT4 uses of the renderer (`render/` as called from `src/gt
     gave about 1 fps, drawing straight into the display nothing measurable. paris_rally ran at 11–14 fps.
   - The reflection from three panels (one atlas and a warp instead of six cube faces) was slower: 16.9 fps against
     20.8. Four fewer scenes, but 60% more pixels. Shelved.
+- **Per-triangle reflections** are the Vita's default (approved by eye against per-pixel). Only the cars'
+  reflectivity decides, per triangle; the picture is close to the desktop's.
+- **Where the GPU time goes.** `GT3R_GXM_SKIP=<fragment names>` leaves draws out and `GT3R_GXM_SERIAL=1` times each
+  scene (a cube face about 0.66 ms). Cut-outs, not reflections, are the GPU's cost: leaving out `i_test` and
+  `i_test_uvr` took the race's opening from 43 to 9 ms of submit-to-flip and a later frame from 17 to 7; the reflection
+  is 2–5 ms.
+  - **The race's opening** is slow because its camera looks down the grid with the road across the screen. Tyre marks
+    (blended, no depth write) cost about 10 ms there; the rest is one cut-out layer over the whole asphalt, drawn as
+    two alpha-fail halves that each cover the road.
+  - Proving the alpha test away per triangle (cars' cut-out triangles 8.6k → 6.3k) and blending by a zero weight in
+    place of `discard` where nothing depends on depth (`GT3R_GXM_KEEP=0` goes back) left the time as it was: the
+    pixels shaded, not the `discard`, are what cost.
+- **paris_rally** went from 15–20 to 23–32 fps. Its draw time was mostly the street lamps (414 rays a frame through
+  the city, and the flares copied several times on the way to the 2D renderer): the Vita now tests one ray per lamp
+  a frame, sends overlays indexed and once, sorts long runs by counting, and draws static scenery in buckets. What is
+  left is mostly the size of the scene (about 2.5 times tsukuba's meshes) on one core, and its real cut-outs.
+- **Another native port** (a static recompilation of the PS2 game, drawing through GXM) renders at the PS2's 640 ×
+  448 and drops to 392, 336 or 280 lines when behind, makes up frames when late, and spreads its work over four
+  cores. Its pixel programs and its planner (tests that cannot fail dropped, alpha-fail halves joined) match ours.
 - **The menus.** Gran Turismo mode's map went from 33 to 57 fps with the menus' per-frame work cut. A page's first
   seconds are slow (12 fps while its pictures load).
-- **Next.** The draw encoding's CPU (precomputed draws, uniform memory of our own), per-car work of the race step on
-  helper threads (`GT4R_SIM_HELPERS`), and the desktop habits in the frame's code.
+- **Per-car work of the race step on helper threads** (`GT4R_SIM_HELPERS=1` or `2`, a bit-identical diff) changed
+  nothing on the device: a step is about 2.4 ms a frame with native floats. Not merged.
+- **Recording scenes on other cores** (GXM deferred contexts, `GT3R_GXM_THREADS`) ran in Vita3K (8 lists a frame,
+  pictures right) but froze a real Vita at the first race frame: no log after it, no dump, the device off the network
+  until restarted. Not merged; the diff is being reviewed against libgxm's rules.
+- **paris_rally is GPU-bound too:** `GT3R_GXM_SERIAL` puts its GPU at about 30 ms a frame, 22 of them the main view.
+  Its main thread: main-view encode about 10 ms, lamp glows about 7, the wet road's and reflection's scenes about 6,
+  the env cube about 2.
+- **Tsukuba's billboards** on the wall of the back straight show solid rainbow cells in Vita3K where the desktop has a
+  grey grid, with the exact shaders too and without palette animation: under investigation; not yet seen on a
+  device.
 
 ## To confirm on the device
 
@@ -373,6 +401,8 @@ What Vita3K cannot settle, to check on a real Vita (and strike off here):
 - **The rounding mode** (assumed to pass: stage 0).
 - **The menus' frame rate.** Gran Turismo mode's map was slow on the device: the `Frames:` lines there (update and
   render) after the text layouts are kept.
+- **The race's opening** with the backdrop and alpha-fail changes (4e013004): `Drive: frame interval` in the
+  opening run (keys `wait900,cross,wait300,…`, shot at 1250) was 23.6 ms before.
 - **Where the race frame goes.** The `Frames:` lines in a race at 444 MHz: update (race steps), scene setup and draw
   (CPU), and present (waiting on the GPU or the display) say which side to work on.
 
