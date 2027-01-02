@@ -160,7 +160,7 @@ static void reflection_sky_lids_first(scene::Model& m, const std::string& label)
 
 std::unique_ptr<render::GpuModel> CourseScene::build(render::GpuContext& ctx, int slot, const std::string& label, bool keep,
                                                      bool sheen, const ReadModel& read, AnimatedSet* animated, bool cluts,
-                                                     void (*adjust)(scene::Model&, const std::string&), bool occlude) {
+                                                     void (*adjust)(scene::Model&, const std::string&), std::vector<scene::Texture>* occlude) {
     return build_set(ctx, file_.section(data_, slot), label, keep, sheen, read, animated, cluts, adjust, occlude);
 }
 
@@ -170,7 +170,7 @@ std::unique_ptr<render::GpuModel> CourseScene::build(render::GpuContext& ctx, in
 // (Paris: 220 MiB of them, docs/VITA.md "Load memory").
 std::unique_ptr<render::GpuModel> CourseScene::build_set(render::GpuContext& ctx, ByteSpan s, const std::string& label, bool keep,
                                                          bool sheen, const ReadModel& read, AnimatedSet* animated, bool cluts,
-                                                         void (*adjust)(scene::Model&, const std::string&), bool occlude) {
+                                                         void (*adjust)(scene::Model&, const std::string&), std::vector<scene::Texture>* occlude) {
     const bool gtm1 = gt3r::has_magic(s, "GTM1"); // (Prologue's courses in Gran Turismo 3's table)
     if (!mdls::is_mdls(s) && !gtm1) return nullptr;
     // Scenery as the shared engine decodes its own: the programs' render state kept, cut-out
@@ -201,6 +201,9 @@ std::unique_ptr<render::GpuModel> CourseScene::build_set(render::GpuContext& ctx
         m = gt3r::gtm1::build_model(g, o, label);
         o.clut_sets = nullptr;
     }
+    // (Its lists grew a vertex at a time: a fifth of a course's scenery is room they do not use.)
+    if (kTightMemory)
+        for (scene::Mesh& mesh : m.meshes) mesh.vertices.shrink_to_fit(), mesh.indices.shrink_to_fit(), mesh.primitives.shrink_to_fit();
     if (!gtm1) {
         // The reflecting shapes' strength: the course's (Env0 +0x34, and by the angle +0x34 x +0x30); no course's
         // program sets its own.
@@ -241,14 +244,11 @@ std::unique_ptr<render::GpuModel> CourseScene::build_set(render::GpuContext& ctx
     }
     if (adjust) adjust(m, label);
     if (read) read(m);
-    std::vector<scene::Texture> textures; // (the occluder's: the texels are the model's, shared)
-    if (occlude) textures = m.textures;
+    if (occlude) *occlude = m.textures; // (the occluder's: the texels are the model's, shared)
     std::unique_ptr<render::GpuModel> gpu;
     if (!m.meshes.empty()) gpu = std::make_unique<render::GpuModel>(ctx, std::move(m), keep);
     clut_animations_.add(gpu.get(), std::move(clut_sets));
     m = {};
-    // The triangles the model had, from the buffers' contents the GPU's model keeps (`keep`): the same ones, in its order.
-    if (occlude && gpu) occluder_.add(*gpu, 0, &textures);
     return gpu;
 }
 
@@ -309,12 +309,35 @@ CourseScene::CourseScene(render::GpuContext& ctx, Bytes&& course_file, const std
         if (n > 0)
             for (int k = 0; k < 3; ++k) ground_[k] = float(acc[k] / n);
     };
-    scenery_ = build(ctx, course::kSlotWorld, name + "/scenery", true, true, read_scenery, &animated_, true, coverage_cut_outs, true);
+    std::vector<scene::Texture> scenery_textures, backdrop_textures;
+    scenery_ = build(ctx, course::kSlotWorld, name + "/scenery", true, true, read_scenery, &animated_, true, coverage_cut_outs, &scenery_textures);
     if (!scenery_) throw FormatError("The course has no scenery.");
 
-    backdrop_ = build(ctx, course::kSlotFar, name + "/backdrop", true, true, nullptr, nullptr, true, coverage_cut_outs, true);
+    backdrop_ = build(ctx, course::kSlotFar, name + "/backdrop", true, true, nullptr, nullptr, true, coverage_cut_outs, &backdrop_textures);
+    {
+        // The triangles the models had, from the buffers' contents the GPU's models keep: the same ones, in their order.
+        std::vector<gt3r::race::Occluder::Source> sources;
+        if (scenery_) sources.push_back({scenery_.get(), 0, &scenery_textures});
+        if (backdrop_) sources.push_back({backdrop_.get(), 0, &backdrop_textures});
+        occluder_.add(sources);
+        scenery_textures.clear(), backdrop_textures.clear();
+        // What the guard band reads of the kept geometry, once the occluder has the rest (the vertices were a fifth of
+        // the course's scenery in memory).
+        if (kTightMemory)
+            for (render::GpuModel* g : {scenery_.get(), backdrop_.get()})
+                if (g) g->drop_kept_vertices();
+    }
     try {
-        occluder_job_ = std::async(std::launch::async, [this] { occluder_.build(); });
+        occluder_job_ = std::async(std::launch::async, [this, name] {
+            // (Its failure is kept in the future, which occluder() only waits for: said here, or nothing would hide the sun
+            // and the lamps without a word.)
+            try {
+                occluder_.build();
+            } catch (const std::exception& e) {
+                LOG_WARN("Course %s: the sight tests' tree could not be built (%s): nothing hides the sun or the lamps",
+                         name.c_str(), e.what());
+            }
+        });
     } catch (const std::system_error&) {
         occluder_.build(); // (no thread to be had)
     }
@@ -964,8 +987,8 @@ void CourseScene::build_proxy_table() const {
             if (m.node < 0 || size_t(m.node) >= N) continue;
             if (size_t(m.node) < proxy_filter_.suppressed_mask.size() && proxy_filter_.suppressed_mask[size_t(m.node)]) continue;
             const size_t v_first = size_t(m.vertex_offset);
-            const size_t v_end = mi + 1 < meshes.size() ? size_t(meshes[mi + 1].vertex_offset) : g->vertices.size();
-            if (v_end < v_first || v_end > g->vertices.size()) continue;
+            const size_t v_end = mi + 1 < meshes.size() ? size_t(meshes[mi + 1].vertex_offset) : g->count();
+            if (v_end < v_first || v_end > g->count()) continue;
             auto& dst = per_node[size_t(m.node)];
             for (const scene::Primitive& p : m.primitives) {
                 if (p.flags & kNonOcc) continue;
@@ -974,12 +997,9 @@ void CourseScene::build_proxy_table() const {
                 for (u32 k = 0; k + 2 < p.index_count && ibase + k + 2 < g->indices.size(); k += 3) {
                     const u32 i0 = g->indices[ibase + k], i1 = g->indices[ibase + k + 1], i2 = g->indices[ibase + k + 2];
                     if (i0 >= v_end - v_first || i1 >= v_end - v_first || i2 >= v_end - v_first) continue;
-                    const auto& gv0 = g->vertices[v_first + i0].pos;
-                    const auto& gv1 = g->vertices[v_first + i1].pos;
-                    const auto& gv2 = g->vertices[v_first + i2].pos;
-                    const render::Vec3 a = m.transform.transform_point({gv0[0], gv0[1], gv0[2]});
-                    const render::Vec3 b = m.transform.transform_point({gv1[0], gv1[1], gv1[2]});
-                    const render::Vec3 c = m.transform.transform_point({gv2[0], gv2[1], gv2[2]});
+                    const render::Vec3 a = m.transform.transform_point(g->position(v_first + i0));
+                    const render::Vec3 b = m.transform.transform_point(g->position(v_first + i1));
+                    const render::Vec3 c = m.transform.transform_point(g->position(v_first + i2));
                     const render::Vec3 normal = render::cross(b - a, c - a);
                     // 0.5 * |normal| >= 1.5 m^2  <=>  |normal|^2 >= 9.0
                     if (render::dot(normal, normal) < 9.0f) continue;

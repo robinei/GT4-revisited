@@ -115,8 +115,8 @@ struct CarJob {
 // The race's cars, their shapes decoded on a few threads as soon as each one's files are read, while the main thread goes on to
 // the course; each is handed to the GPU as it is taken. Every car may be decoded before the first is taken, so all of them can
 // be held at once in the form that is not yet on the GPU: some 14 MiB a car, six cars' 87 MiB beside the course being built.
-// Where memory is tight (race::kTightMemory) only kHeld of them are, decoded or being decoded: the threads wait for the
-// cars before to be taken.
+// Where memory is tight (race::kTightMemory) none is decoded before it is taken: a car's decoding holds some 40 MiB more
+// than the car for a moment, which beside the course built or another car decoding came to the top of the load.
 class CarJobs {
 public:
     explicit CarJobs(render::GpuContext& gpu) : gpu_(gpu) {}
@@ -201,7 +201,7 @@ private:
     std::condition_variable more_;
     // The cars held that no one has taken (decoded, or being decoded): all of them, but with tight memory kHeld beside the
     // one being taken.
-    static constexpr size_t kHeld = 1;
+    static constexpr size_t kHeld = 0;
     bool room() const { return !race::kTightMemory || next_ < taking_ + kHeld; }
     size_t next_ = 0, ready_ = 0;
     size_t taking_ = 0; // the cars taken, the one being taken among them

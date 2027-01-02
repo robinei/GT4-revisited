@@ -252,15 +252,17 @@ private:
     void make_animated(const std::vector<u16>* nodes) const;
     // `cluts`: the set's color animations are played (clut_animations_). `adjust`: run on the built model before it is uploaded.
     // `read`: shown the built model (after `adjust`, without its animated models) before it is uploaded: the model is let
-    // go there, so what the caller keeps of it is taken here. `occlude`: its opaque triangles go into occluder_ (a set
-    // with `keep`: they are read from the uploaded model's geometry).
+    // go there, so what the caller keeps of it is taken here. `occlude`: the textures of the set's cut-outs, for the caller
+    // to add its opaque triangles to occluder_ with (a set with `keep`: they are read from the uploaded model's geometry).
     using ReadModel = std::function<void(const gt3r::scene::Model&)>;
     std::unique_ptr<render::GpuModel> build(render::GpuContext& ctx, int slot, const std::string& label, bool keep, bool sheen,
                                             const ReadModel& read = nullptr, AnimatedSet* animated = nullptr, bool cluts = false,
-                                            void (*adjust)(gt3r::scene::Model&, const std::string&) = nullptr, bool occlude = false);
+                                            void (*adjust)(gt3r::scene::Model&, const std::string&) = nullptr,
+                                            std::vector<gt3r::scene::Texture>* occlude = nullptr);
     std::unique_ptr<render::GpuModel> build_set(render::GpuContext& ctx, ByteSpan set, const std::string& label, bool keep, bool sheen,
                                                 const ReadModel& read = nullptr, AnimatedSet* animated = nullptr, bool cluts = false,
-                                                void (*adjust)(gt3r::scene::Model&, const std::string&) = nullptr, bool occlude = false);
+                                                void (*adjust)(gt3r::scene::Model&, const std::string&) = nullptr,
+                                                std::vector<gt3r::scene::Texture>* occlude = nullptr);
 
     Bytes data_;
     course::CourseFile file_;
