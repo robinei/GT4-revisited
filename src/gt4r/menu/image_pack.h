@@ -29,7 +29,10 @@ public:
     const std::vector<Entry>& entries() const { return entries_; }
     const Entry* find(std::string_view name) const;
     // An entry's file, unpacked when it is stored packed.
-    Bytes read(const Entry& e) const;
+    Bytes read(const Entry& e) const { return unpacked(stored(e)); }
+    // An entry's bytes as the pack stores them, and a file from them (what read() gives; any thread).
+    ByteSpan stored(const Entry& e) const { return file_.subspan(e.offset, e.size); }
+    static Bytes unpacked(ByteSpan stored);
     // An entry read as text (UTF-8): up to its first NUL, less a character the file cuts off at its end.
     std::string text(const Entry& e) const;
 

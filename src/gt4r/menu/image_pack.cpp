@@ -60,8 +60,7 @@ const ImagePack::Entry* ImagePack::find(std::string_view name) const {
     return nullptr;
 }
 
-Bytes ImagePack::read(const Entry& e) const {
-    const ByteSpan stored = file_.subspan(e.offset, e.size);
+Bytes ImagePack::unpacked(ByteSpan stored) {
     if (stored.size() >= 8 && rd32(stored, 0) == ArchiveIndex::kPackedMagic) return unpack_file(stored, size_t(u32(0) - rd32(stored, 4)));
     return Bytes(stored.begin(), stored.end());
 }

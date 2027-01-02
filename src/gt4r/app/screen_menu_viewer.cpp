@@ -367,6 +367,7 @@ private:
             menu::Runtime::Config config;
             gt3r::Vfs* vfs = app.vfs();
             config.list = [vfs](const std::string& folder) { return vfs->list_dir(folder); };
+            config.helper_reader = [vfs](const std::string& path) { return vfs->read(path); };
             Disc* disc = app.disc();
             if (disc) config.program_image = [disc] { return disc->program_image(); };
             if (disc) config.region = disc->info().region, config.product = disc->info().product; // (Prologue: "jp", its units, PS and kgfm)
@@ -432,7 +433,7 @@ private:
                 if (gate_frozen_ && held < kFrozenFrames) return false;
                 // (A page opened since the hold began is drawn out of sight first, even with the scripts idle: coming in
                 // before that, its own script's cover, put up as it opens, would darken it again.)
-                if (gate_built_ ? !cars_loading() : !runtime_->script_running() && !page_opened()) return true;
+                if (gate_built_ ? !cars_loading() && !menu::Project::pictures_loading() : !runtime_->script_running() && !page_opened()) return true;
                 return held > u64((gate_frozen_ ? kFrozenFrames : 0) + kGateFrames);
             };
             // The page a transition leaves is drawn once before the next opens: a slow picture's catching up takes several
@@ -1375,13 +1376,18 @@ private:
         if (!gate_on_) gate_on_ = true, gate_built_ = false, gate_start_ = runtime_->frame(), gate_open_ = pages,
                        gate_pages_ = covered_in ? std::vector<const LiveWidget*>{} : pages;
         gate_frozen_ = frozen;
-        // (Drawn again while its cars are being built: they go on only while drawn.)
-        if ((gate_built_ && !cars_loading()) || pages.empty() || pages == gate_pages_ || just_opened || !page_target(built_, tw, th)) return;
+        // (Drawn again while its cars are being built: they go on only while drawn. And while its pictures are decoded on the
+        // helpers (menu::menu_helpers()): out of sight they are not waited for, and the transition waits for them.)
+        if ((gate_built_ && !cars_loading() && !menu::Project::pictures_loading()) || pages.empty() || pages == gate_pages_ || just_opened ||
+            !page_target(built_, tw, th))
+            return;
         SDL_Renderer* r = app_->renderer();
         SDL_Texture* before = SDL_GetRenderTarget(r);
         SDL_SetRenderTarget(r, built_);
+        live_drawer_->wait_pictures = false;
         for (const auto& page : runtime_->open_pages())
             if (menu::Project* project = runtime_->project_of(*page)) live_drawer_->draw(*project, *page, 0, 0, float(tw) / 640, 0, grown, 1);
+        live_drawer_->wait_pictures = true;
         SDL_SetRenderTarget(r, before);
         gate_built_ = true;
     }

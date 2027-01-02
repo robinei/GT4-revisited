@@ -23,6 +23,7 @@
 #include "gt4r/menu/faces_tooltip.h"
 #include "gt4r/menu/font.h"
 #include "gt4r/menu/game.h"
+#include "gt4r/menu/helper_threads.h"
 #include "gt4r/menu/project.h"
 #include "gt4r/menu/picture_place.h"
 #include "gt4r/menu/pointer.h"
@@ -99,6 +100,12 @@ public:
         online_test_ = app.disc() && save::online_test_product(app.disc()->info().product);
     }
     ~PageDrawer() {
+        for (auto& [path, job] : disk_jobs_)
+            if (job->cancel()) menu::pictures_decoding().fetch_sub(1, std::memory_order_acq_rel);
+            else job->finish(); // (a helper reading the disc: done before the drawer goes)
+        for (auto& [k, f] : flashes_)
+            if (f.job && f.job->cancel()) menu::pictures_decoding().fetch_sub(1, std::memory_order_acq_rel);
+            else if (f.job) f.job->finish();
         for (auto& [image, t] : textures_) SDL_DestroyTexture(t.texture);
         for (auto& [font, t] : atlases_) SDL_DestroyTexture(t);
         for (auto& [k, f] : flashes_)
@@ -114,6 +121,9 @@ public:
     // set: what the mouse and fingers are over (menu/pointer.h). The caller empties it.
     std::vector<menu::DrawnBox>* boxes = nullptr;
     u64 menu_frame = 0; // the menus' picture count (Runtime::frame()): the flash faces' clock
+    // False while a page is drawn out of sight (a transition waiting for it): with menu::menu_helpers(), a picture not
+    // decoded yet is decoded on a helper thread and left out of this drawing (menu::Project::pictures_loading()).
+    bool wait_pictures = true;
     bool tip_hold = false; // L3 held (Runtime::Pad::kL3): the tool tips' scrolling stops (menu/faces_tooltip.h)
     // A face whose content is not the layout's pictures and text (a movie, a 3D view): drawn by
     // this in its place in the page (`at`: the page's 640 x 480; `dst`: on the screen).
@@ -381,7 +391,9 @@ private:
                 if (auto icon = menu::gtauto_image(&app_->overlays, path)) it->second = std::make_unique<gt3r::Tex1::Image>(std::move(*icon));
             return it->second.get();
         }
-        const gt3r::Tex1::Image* img = project_->image(page_, path);
+        bool later = false;
+        const gt3r::Tex1::Image* img = project_->image(page_, path, false, wait_pictures, &later);
+        if (later) return nullptr; // (drawn once decoded)
         if (!img && app_->db())
             if (const gt3r::Tex1::Image* course = app_->db()->mod_course_image(path)) {
                 if (lasting) *lasting = false;
@@ -440,41 +452,87 @@ private:
                 if (lasting) *lasting = false;
                 return course;
             }
-        const auto [at, fresh] = disk_images_.try_emplace(path);
-        std::unique_ptr<gt3r::Tex1::Image>& slot = at->second;
-        if (!fresh || !vfs_) return slot.get();
+        if (const auto it = disk_images_.find(path); it != disk_images_.end()) return it->second.get();
+        if (!vfs_) return disk_images_[path].get();
         std::string name = path;
         while (!name.empty() && name[0] == '/') name.erase(0, 1);
+        DiskPicture d;
+        if (const auto job = disk_jobs_.find(path); job != disk_jobs_.end()) {
+            if (!job->second->done()) {
+                if (!wait_pictures) return nullptr;
+                job->second->finish();
+            }
+            d = std::move(job->second->picture);
+            disk_jobs_.erase(job);
+        } else if (!wait_pictures && menu::menu_helpers()) {
+            menu::pictures_decoding().fetch_add(1, std::memory_order_acq_rel);
+            auto job = std::make_shared<DiskJob>(vfs_, name, !hn14_);
+            disk_jobs_.emplace(path, job);
+            menu::start_helper_job(std::move(job));
+            return nullptr;
+        } else {
+            d = read_disk_picture(*vfs_, name, !hn14_);
+        }
+        std::unique_ptr<gt3r::Tex1::Image>& slot = disk_images_[path];
+        if (!d.error.empty()) LOG_WARN("Menu picture %s: %s", path.c_str(), d.error.c_str());
+        slot = std::move(d.decoded.image);
+        if (slot && d.decoded.place) disk_places_.emplace(slot.get(), *d.decoded.place);
+        if (!d.found) { // a mod car's (mod_car_pictures.h)
+            try {
+                if (std::optional<gt3r::Tex1::Image> own = mod_car_picture(*app_, name, [this](const std::string& disc) -> std::optional<gt3r::Tex1::Image> {
+                        const gt3r::Tex1::Image* i = disk_image(disc);
+                        return i ? std::optional<gt3r::Tex1::Image>(*i) : std::nullopt;
+                    }))
+                    slot = std::make_unique<gt3r::Tex1::Image>(std::move(*own));
+            } catch (const std::exception& e) {
+                LOG_WARN("Menu picture %s: %s", path.c_str(), e.what());
+            }
+        }
+        return slot.get();
+    }
+    // A Tex1 file of the disc as disk_image decodes it, on any thread: `found` false when the disc has no such file.
+    struct DiskPicture {
+        bool found = true;
+        menu::Project::Decoded decoded;
+        std::string error; // (logged where it is drawn)
+    };
+    static DiskPicture read_disk_picture(gt3r::Vfs& vfs, const std::string& name, bool face_alpha) {
+        DiskPicture out;
         try {
-            const std::optional<Bytes> data = vfs_->read(name);
+            const std::optional<Bytes> data = vfs.read(name);
+            out.found = data.has_value();
             if (data && gt3r::Tex1::is_tex1(*data)) {
                 const gt3r::Tex1 set = gt3r::Tex1::parse(*data);
                 if (!set.textures.empty()) {
                     gt3r::GsMemory gs;
                     set.upload(*data, gs);
                     if (auto replacement = gt3r::texture_pack::pcsx2_ui_picture(set, gs, 0)) {
-                        if (!hn14_)
+                        if (face_alpha)
                             for (u32& c : replacement->rgba) c = (c & 0x00ffffffu) | ((c >> 24) * 63 / 128) << 24;
-                        const std::optional<menu::PicturePlace> place = menu::PicturePlace::of_wide(*replacement, set, gs);
-                        slot = std::make_unique<gt3r::Tex1::Image>(std::move(*replacement));
-                        if (place) disk_places_.emplace(slot.get(), *place);
+                        out.decoded.place = menu::PicturePlace::of_wide(*replacement, set, gs);
+                        out.decoded.image = std::make_unique<gt3r::Tex1::Image>(std::move(*replacement));
                     } else {
-                        if (!hn14_) set.upload(menu::Project::face_alpha(set, *data), gs);
-                        slot = std::make_unique<gt3r::Tex1::Image>(set.decode(gs, 0));
+                        if (face_alpha) set.upload(menu::Project::face_alpha(set, *data), gs);
+                        out.decoded.image = std::make_unique<gt3r::Tex1::Image>(set.decode(gs, 0));
                     }
                 }
             }
-            if (!data) // a mod car's (mod_car_pictures.h)
-                if (std::optional<gt3r::Tex1::Image> own = mod_car_picture(*app_, name, [this](const std::string& disc) -> std::optional<gt3r::Tex1::Image> {
-                        const gt3r::Tex1::Image* i = disk_image(disc);
-                        return i ? std::optional<gt3r::Tex1::Image>(*i) : std::nullopt;
-                    }))
-                    slot = std::make_unique<gt3r::Tex1::Image>(std::move(*own));
         } catch (const std::exception& e) {
-            LOG_WARN("Menu picture %s: %s", path.c_str(), e.what());
+            out.decoded = {};
+            out.error = e.what();
         }
-        return slot.get();
+        return out;
     }
+    // A disc picture decoded on a helper for a page drawn out of sight (the drawer, which reads the same files, waits for it
+    // before it goes).
+    struct DiskJob : menu::HelperJob {
+        DiskJob(gt3r::Vfs* vfs, std::string name, bool face_alpha)
+            : HelperJob([this, vfs, name = std::move(name), face_alpha] {
+                  picture = read_disk_picture(*vfs, name, face_alpha);
+                  menu::pictures_decoding().fetch_sub(1, std::memory_order_acq_rel);
+              }) {}
+        DiskPicture picture; // once done()
+    };
 
     // A car's paint (mColorChipFace 0x159C38): its words' colours in bands down the face (or shaded
     // from one to the next), the gloss picture added to them: the first for a metallic paint, the
@@ -542,6 +600,13 @@ private:
     // A flash face (mFlashFace, 0x292D70 / 0x292E70): its movie's frame at the face's time (1/60 s
     // a picture from its start or its reset(t); round with `repeat`, else nothing past the end),
     // fitted inside the rectangle and centred.
+    // A flash movie's clock: from the frame it is first drawn (again when restarted).
+    void start_flash_clock(const LiveWidget& live, const std::string& key) {
+        const Widget& w = live.data;
+        Clock& c = clocks_[&live];
+        const int restarts = int(w.number("flash_restarts"));
+        if (c.path != key || c.restarts != restarts || menu_frame < c.start) c.path = key, c.restarts = restarts, c.start = menu_frame, c.from = w.number("flash_restart_at");
+    }
     void flash(const LiveWidget& live, const Rect& at, float opacity) {
         const Widget& w = live.data;
         const std::string path = w.text("flash_path");
@@ -550,44 +615,52 @@ private:
         const std::string key = (disk ? std::string("/") : page_ + "|") + path;
         Flash& f = flashes_[key];
         if (!f.tried) {
-            f.tried = true;
-            std::optional<Bytes> file;
-            if (disk && vfs_) {
+            // (Drawn out of sight with menu::menu_helpers(): read and decoded on a helper, shown when done.)
+            if (!f.job && !wait_pictures && menu::menu_helpers()) {
+                std::optional<Bytes> file;
+                if (!disk || !vfs_) file = project_->entry(page_, path);
                 std::string name = path;
                 while (!name.empty() && name[0] == '/') name.erase(0, 1);
-                file = vfs_->read(name);
-            } else file = project_->entry(page_, path);
-            try {
-                if (file && menu::FlashMovie::is_movie(*file)) {
-                    f.movie = menu::FlashMovie::parse(*file);
-                    for (const menu::FlashMovie::Image& im : f.movie.images) {
-                        SDL_Texture* tex = nullptr;
-                        if (size_t(im.offset) + im.size <= file->size()) {
-                            const ByteSpan tex1(file->data() + im.offset, im.size);
-                            if (gt3r::Tex1::is_tex1(tex1)) {
-                                const gt3r::Tex1 set = gt3r::Tex1::parse(tex1);
-                                gt3r::GsMemory gs;
-                                set.upload(tex1, gs);
-                                const gt3r::Tex1::Image img = set.decode(gs, 0);
-                                tex = SDL_CreateTexture(r_, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, int(img.width), int(img.height));
-                                if (tex) {
-                                    SDL_UpdateTexture(tex, nullptr, img.rgba.data(), int(img.width * 4));
-                                    SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR);
-                                }
-                            }
+                menu::pictures_decoding().fetch_add(1, std::memory_order_acq_rel);
+                f.job = std::make_shared<FlashJob>(disk && vfs_ ? vfs_ : nullptr, std::move(name), std::move(file));
+                menu::start_helper_job(f.job);
+            }
+            if (f.job && !f.job->done() && !wait_pictures) { // (its time runs from now, as drawn)
+                start_flash_clock(live, key);
+                return;
+            }
+            FlashDecoded d;
+            if (f.job) f.job->finish(), d = std::move(f.job->decoded), f.job.reset();
+            else {
+                std::optional<Bytes> file;
+                if (disk && vfs_) {
+                    std::string name = path;
+                    while (!name.empty() && name[0] == '/') name.erase(0, 1);
+                    file = vfs_->read(name);
+                } else file = project_->entry(page_, path);
+                d = decode_flash(file);
+            }
+            f.tried = true;
+            if (!d.error.empty()) LOG_WARN("Flash %s: %s", path.c_str(), d.error.c_str());
+            if (d.ok) {
+                f.movie = std::move(d.movie);
+                for (const std::optional<gt3r::Tex1::Image>& img : d.images) {
+                    SDL_Texture* tex = nullptr;
+                    if (img) {
+                        tex = SDL_CreateTexture(r_, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, int(img->width), int(img->height));
+                        if (tex) {
+                            SDL_UpdateTexture(tex, nullptr, img->rgba.data(), int(img->width * 4));
+                            SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR);
                         }
-                        f.textures.push_back(tex);
                     }
-                    f.ok = true;
+                    f.textures.push_back(tex);
                 }
-            } catch (const std::exception& e) {
-                LOG_WARN("Flash %s: %s", path.c_str(), e.what());
+                f.ok = true;
             }
         }
         if (!f.ok || f.movie.width <= 0 || f.movie.height <= 0) return;
-        Clock& c = clocks_[&live];
-        const int restarts = int(w.number("flash_restarts"));
-        if (c.path != key || c.restarts != restarts || menu_frame < c.start) c.path = key, c.restarts = restarts, c.start = menu_frame, c.from = w.number("flash_restart_at");
+        start_flash_clock(live, key);
+        const Clock& c = clocks_[&live];
         float time = c.from + float(menu_frame - c.start) / 60.0f;
         const float length = f.movie.frames > 0 && f.movie.rate > 0 ? float(f.movie.frames) / f.movie.rate : 0;
         if (length > 0 && time >= length) time = (!w.has("repeat") || w.number("repeat") != 0) ? std::fmod(time, length) : length;
@@ -1241,10 +1314,55 @@ private:
     App* app_ = nullptr;
     bool online_test_ = false; // the online public test: its frames (menu::pictured_frame_parts) and double-byte font
     std::map<std::string, std::unique_ptr<gt3r::Tex1::Image>> mod_pack_images_; // (pack_image: by page and path)
+    // A flash movie's file: the movie and its pictures decoded (the same on any thread).
+    struct FlashDecoded {
+        bool ok = false;
+        menu::FlashMovie movie;
+        std::vector<std::optional<gt3r::Tex1::Image>> images; // none for a picture that is not one
+        std::string error;
+    };
+    static FlashDecoded decode_flash(const std::optional<Bytes>& file) {
+        FlashDecoded d;
+        try {
+            if (file && menu::FlashMovie::is_movie(*file)) {
+                d.movie = menu::FlashMovie::parse(*file);
+                for (const menu::FlashMovie::Image& im : d.movie.images) {
+                    std::optional<gt3r::Tex1::Image>& out = d.images.emplace_back();
+                    if (size_t(im.offset) + im.size > file->size()) continue;
+                    const ByteSpan tex1(file->data() + im.offset, im.size);
+                    if (!gt3r::Tex1::is_tex1(tex1)) continue;
+                    const gt3r::Tex1 set = gt3r::Tex1::parse(tex1);
+                    gt3r::GsMemory gs;
+                    set.upload(tex1, gs);
+                    out = set.decode(gs, 0);
+                }
+                d.ok = true;
+            }
+        } catch (const std::exception& e) {
+            d.error = e.what();
+            d.ok = false; // (as before: a movie whose pictures fail to decode is not shown)
+        }
+        return d;
+    }
+    // A flash movie read (from the disc, or given: its pack's) and decoded on a helper for a page drawn out of sight.
+    struct FlashJob : menu::HelperJob {
+        FlashJob(gt3r::Vfs* vfs, std::string name, std::optional<Bytes> file)
+            : HelperJob([this, vfs, name = std::move(name), file = std::move(file)]() mutable {
+                  try {
+                      if (vfs) file = vfs->read(name);
+                      decoded = decode_flash(file);
+                  } catch (const std::exception& e) {
+                      decoded = {}, decoded.error = e.what();
+                  }
+                  menu::pictures_decoding().fetch_sub(1, std::memory_order_acq_rel);
+              }) {}
+        FlashDecoded decoded; // once done()
+    };
     struct Flash {
         bool tried = false, ok = false;
         menu::FlashMovie movie;
         std::vector<SDL_Texture*> textures;
+        std::shared_ptr<FlashJob> job;
     };
     std::map<std::string, Flash> flashes_;
     struct Clock {
@@ -1256,6 +1374,7 @@ private:
     std::map<const LiveWidget*, Clock> clocks_;
     std::map<std::string, std::unique_ptr<gt3r::Tex1::Image>> disk_images_;
     std::unordered_map<const gt3r::Tex1::Image*, menu::PicturePlace> disk_places_; // of the texture packs' among them
+    std::map<std::string, std::shared_ptr<DiskJob>> disk_jobs_; // disk_images_ to come: on the helpers
     std::string page_;
 };
 

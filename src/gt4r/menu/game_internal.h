@@ -55,6 +55,7 @@ struct Database {
     sim::Program program; // the program's tables the car's figures are built with
 
     db::SpecDb* get(const RuntimeConfig& config);
+    ~Database(); // (waits for a slice being worked out: its database reads the disc)
     const db::CarEntry* car(const std::string& label) const;
     // A row of a table by its label; empty when there is none.
     ByteSpan row(const std::string& table, const std::string& label);
@@ -112,6 +113,13 @@ struct Database {
     // nothing more to work out: every car is kept, or there is no database or program.
     bool warm_stock_showroom(int budget_us);
     size_t warm_next_ = 0;
+    // With menu_helpers() and a reader for helpers (RuntimeConfig::helper_reader): the figures worked out on a helper thread,
+    // over a database of its own made as get() made this one, a slice of cars at a time, and kept here as each slice is done.
+    struct Warming;
+    std::shared_ptr<Warming> warming_;
+    std::function<std::unique_ptr<db::SpecDb>()> helper_db_; // (get(): how its database is made)
+    void stop_warming(); // (the database changed: what the helper works out over its own is no longer this one's)
+    bool warm_on_helper();
     std::unique_ptr<sim::Showroom> showroom_;
     std::map<std::string, std::optional<sim::ShowroomFigures>> stock_figures_;
 };

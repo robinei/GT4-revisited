@@ -531,6 +531,7 @@ void Runtime::set_language(const std::string& language) {
 std::shared_ptr<Project> Runtime::load_project_files(const std::string& name, const std::string& language) {
     auto project = std::make_shared<Project>(read_, name, language);
     project->set_face_alpha(is_prologue());
+    project->set_helper_reader(config_.helper_reader);
     if (!config_.console_card) reword_card_texts(*project, language);
     if (name == "gtmode" && config_.campaign && !config_.campaign->rules.transfer && !config_.online_test()) {
         project->reword("GTmodeProject::TopRoot", "NOTICE|Home_firstday", "Check the event halls for\nthis campaign's races and\nentry requirements.");

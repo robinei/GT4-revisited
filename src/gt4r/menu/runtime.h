@@ -163,6 +163,7 @@ struct RuntimeConfig {
     // The disc is the online public test's, Gran Turismo 4 Spec II's too (by its product): its program's own ways.
     bool online_test() const { return save::online_test_product(product); }
     FolderLister list;           // the disc's folders (the car database's)
+    FileReader helper_reader;    // the disc's files for a helper thread (any thread may call it; none: the menus' work stays on theirs)
     std::function<Bytes()> program; // the disc's program file (CORE.GT4): the name lists the scripts read through MCarData
     std::function<std::shared_ptr<const gt3r::CoreImage>()> program_image; // the same unpacked (Disc::program_image), read before `program`
     // The program's image by the one or the other; null without a program. Throws as they do.

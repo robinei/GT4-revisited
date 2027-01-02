@@ -8,6 +8,7 @@
 #include "gt4r/base/find_bytes.h"
 #include "gt4r/formats/db/mod_cars.h"
 #include "gt4r/menu/game_internal.h"
+#include "gt4r/menu/helper_threads.h"
 #include "gt4r/menu/campaign_menus.h"
 #include "gt4r/race/car_liveries.h"
 #include "gt4r/menu/no_card.h"
@@ -165,6 +166,7 @@ db::SpecDb* Database::get(const RuntimeConfig& config) {
         showroom_.reset();
         stock_figures_.clear();
         warm_next_ = 0;
+        stop_warming(), helper_db_ = nullptr;
     }
     tried = true;
     if (config.program || config.program_image) {
@@ -188,6 +190,14 @@ db::SpecDb* Database::get(const RuntimeConfig& config) {
         language = db->language();
         db->set_names(names.makers, names.tuners, names.countries); // (a mod car's maker by its name; the mods' makers numbered after them)
         db->set_dealer_lists(dealer_lists_file(rt->region()));
+        if (config.helper_reader && menu_helpers())
+            helper_db_ = [read = config.helper_reader, list, want, campaign = config.campaign, n = names, dealers = dealer_lists_file(rt->region())] {
+                auto d = std::make_unique<db::SpecDb>(read, [list](const std::string& dir) { return list(!dir.empty() && dir.back() == '/' ? dir : dir + "/"); }, want);
+                d->set_campaign(campaign);
+                d->set_names(n.makers, n.tuners, n.countries);
+                d->set_dealer_lists(dealers);
+                return d;
+            };
         use_mod_makers(*this);
         cars = db->cars();
         for (size_t i = 0; i < cars.size(); ++i) by_label[cars[i].label] = i;
@@ -281,8 +291,69 @@ std::optional<sim::ShowroomFigures> Database::stock_showroom(const std::string& 
     return f;
 }
 
+// The figures a helper works out (Database::warm_on_helper): its own database and showroom, made on it when first needed.
+struct Database::Warming {
+    std::function<std::unique_ptr<db::SpecDb>()> make;
+    sim::Program program;
+    std::vector<std::string> labels; // the cars to work out
+    size_t next = 0;                 // the helper's place in them
+    std::unique_ptr<db::SpecDb> db;
+    std::unique_ptr<sim::Showroom> showroom;
+    std::vector<std::pair<std::string, std::optional<sim::ShowroomFigures>>> done; // the slice's, for the menus' thread
+    std::vector<db::SpecDb::ReadTable> read; // the tables' files it read, for the menus' database (a car page then reads none)
+    bool failed = false;
+    std::shared_ptr<HelperJob> job;
+    void slice() {
+        try {
+            if (!db) db = make(), db->keep_read_tables(), showroom = std::make_unique<sim::Showroom>(*db, program);
+            // (Up to about 90 ms of work on the Vita a slice. One slice is queued at a time, so the other helper is free for
+            // pictures, and a picture queued meanwhile goes before the next slice.)
+            for (size_t n = 0; n < 4 && next < labels.size(); ++n, ++next) done.emplace_back(labels[next], showroom->stock(labels[next]));
+        } catch (const std::exception&) {
+            failed = true;
+        }
+        if (db) read = db->take_read_tables();
+    }
+};
+
+Database::~Database() {
+    if (warming_ && warming_->job && !warming_->job->cancel()) warming_->job->finish();
+}
+
+void Database::stop_warming() {
+    if (warming_ && warming_->job) warming_->job->cancel();
+    warming_.reset();
+}
+
+bool Database::warm_on_helper() {
+    if (!warming_) {
+        warming_ = std::make_shared<Warming>();
+        warming_->make = helper_db_, warming_->program = program;
+        for (size_t i = warm_next_; i < cars.size(); ++i)
+            if (!stock_figures_.count(cars[i].label)) warming_->labels.push_back(cars[i].label);
+    }
+    Warming& w = *warming_;
+    if (w.job) {
+        if (!w.job->done()) return false;
+        w.job.reset();
+        for (auto& [label, f] : w.done) stock_figures_.try_emplace(label, std::move(f)); // (the same as the menus' own: asked for since, they are kept)
+        w.done.clear();
+        for (db::SpecDb::ReadTable& t : w.read) db->give_read_table(std::move(t));
+        w.read.clear();
+    }
+    if (w.failed || w.next >= w.labels.size()) {
+        warm_next_ = cars.size();
+        warming_.reset();
+        return true;
+    }
+    w.job = std::make_shared<HelperJob>([keep = warming_] { keep->slice(); });
+    start_helper_job(w.job, true);
+    return false;
+}
+
 bool Database::warm_stock_showroom(int budget_us) {
     if (!db || !program.known()) return true; // (nothing to work out, or not read yet: the picker will do it)
+    if (helper_db_) return warm_on_helper();
     const auto end = std::chrono::steady_clock::now() + std::chrono::microseconds(budget_us);
     while (warm_next_ < cars.size()) {
         const std::string& label = cars[warm_next_++].label;

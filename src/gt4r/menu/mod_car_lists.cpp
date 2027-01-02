@@ -197,8 +197,8 @@ std::optional<std::pair<float, float>> mod_picture_size(Runtime& rt, const std::
     if (p->disc.starts_with("image/gtmode/event/ticket/")) {
         if (auto* project = rt.project())
             for (const auto& page : rt.open_pages())
-                if (const auto* image = project->image(page->name, p->disc))
-                    return std::pair{float(image->layout_width()), float(image->layout_height())};
+                if (const std::optional<std::pair<u32, u32>> size = project->image_size(page->name, p->disc))
+                    return std::pair{float(size->first), float(size->second)};
     } else if (!p->disc.empty()) return std::nullopt;
     if (p->png.empty()) return std::nullopt;
     try {
@@ -325,6 +325,7 @@ std::vector<std::string> refresh_mod_cars(Runtime& rt) {
         d.by_label.clear();
         for (size_t i = 0; i < d.cars.size(); ++i) d.by_label[d.cars[i].label] = i;
         for (const std::string& l : removed) d.specs.erase(l), d.stock_figures_.erase(l);
+        d.stop_warming(); // (its database still has them)
         for (const std::weak_ptr<Module>& m : std::vector<std::weak_ptr<Module>>(d.car_lists))
             if (const std::shared_ptr<Module> into = m.lock()) remove_from_lists(d, into, labels);
         garage_without(rt.game(), gone);
@@ -341,6 +342,7 @@ std::vector<std::string> refresh_mod_cars(Runtime& rt) {
     d.by_label.clear();
     for (size_t i = 0; i < d.cars.size(); ++i) d.by_label[d.cars[i].label] = i;
     for (const std::string& l : added) d.specs.erase(l), d.stock_figures_.erase(l); // (asked for before: none then)
+    d.stop_warming(); // (its database lacks them)
     std::vector<std::weak_ptr<Module>> lists = d.car_lists;
     for (const std::weak_ptr<Module>& m : lists)
         if (const std::shared_ptr<Module> into = m.lock()) add_mod_cars_to_lists(*n, into);

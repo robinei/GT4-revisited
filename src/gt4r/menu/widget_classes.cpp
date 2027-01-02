@@ -1436,8 +1436,8 @@ std::optional<std::pair<float, float>> picture_size(Runtime* r, LiveWidget& w) {
         }
         return std::nullopt;
     }
-    if (const gt3r::Tex1::Image* image = project && !path.empty() ? project->image(page->name, path) : nullptr)
-        return std::pair{float(image->layout_width()), float(image->layout_height())};
+    if (const std::optional<std::pair<u32, u32>> size = project && !path.empty() ? project->image_size(page->name, path) : std::nullopt)
+        return std::pair{float(size->first), float(size->second)};
     if (const std::shared_ptr<GameNatives> n = path.find("crs_") != std::string::npos || path.find("course/img_") != std::string::npos ? natives_of(*r) : nullptr)
         if (Database& d = n->db(); d.db) // (a mod course's)
             if (const gt3r::Tex1::Image* image = d.db->mod_course_image(path)) return std::pair{float(image->width), float(image->height)};
