@@ -371,13 +371,14 @@ From a survey of what GT4 uses of the renderer (`render/` as called from `src/gt
   seconds are slow (12 fps while its pictures load).
 - **Per-car work of the race step on helper threads** (`GT4R_SIM_HELPERS=1` or `2`, a bit-identical diff) changed
   nothing on the device: a step is about 2.4 ms a frame with native floats. Not merged.
-- **Recording scenes on other cores** (GXM deferred contexts, `GT3R_GXM_THREADS=2`, off by default). A first version
-  froze a real Vita at the first race frame: lists were recorded into a frame's slice of the ring before the frame
-  began, and its start then handed the same memory out again (Vita3K keeps lists in host memory, so it never showed).
-  Fixed (4a6048cf); not yet run on a device. Bring it up in stages, each with `GT3R_GXM_SERIAL=1` and
-  `GT3R_GXM_THREADS_LOG=40` so the last line names a list that does not finish: `GT3R_GXM_RECORD=1` (cube faces),
-  then `3` (the offscreen scenes), then `7` (the view), then without SERIAL for the timing. Stop at a warning naming
-  frame memory outside a frame, a list not this frame's, or `sceGxmExecuteCommandList`.
+- **Recording scenes on other cores** (GXM deferred contexts, `GT3R_GXM_THREADS`, 2 by default; 0 draws everything on
+  the main thread). A first version froze a real Vita at the first race frame: lists were recorded into a frame's
+  slice of the ring before the frame began, and its start then handed the same memory out again (Vita3K keeps lists in
+  host memory, so it never showed). Fixed, and brought up on the device in stages (`GT3R_GXM_RECORD=1`, `3`, `7` with
+  `GT3R_GXM_SERIAL=1` and `GT3R_GXM_THREADS_LOG`): no warning, no hang. paris_rally went from 25-33 to 32-41 fps
+  (render 27-37 to 21-28 ms); tsukuba stayed at 55-57, its main thread waiting about 9 ms for the view's list.
+- **The opening and the backdrop** (4e013004) on the device: the opening's submit-to-flip went from 42 to 24 ms, a
+  later tsukuba frame's from 16.4-17.3 to 13.5-14.2.
 - **paris_rally is GPU-bound too:** `GT3R_GXM_SERIAL` puts its GPU at about 30 ms a frame, 22 of them the main view.
   Its main thread: main-view encode about 10 ms, lamp glows about 7, the env cube about 2. The lamp glows' flare
   meshes are packed once now (47% fewer instructions in them; about 4.5 ms estimated, not yet timed). The wet road's
@@ -407,8 +408,6 @@ What Vita3K cannot settle, to check on a real Vita (and strike off here):
 - **The rounding mode** (assumed to pass: stage 0).
 - **The menus' frame rate.** Gran Turismo mode's map was slow on the device: the `Frames:` lines there (update and
   render) after the text layouts are kept.
-- **The race's opening** with the backdrop and alpha-fail changes (4e013004): `Drive: frame interval` in the
-  opening run (keys `wait900,cross,wait300,…`, shot at 1250) was 23.6 ms before.
 - **Grand Canyon's memory.** In Vita3K (a 209 MiB heap there) its race fails to load with `std::bad_alloc`; the
   device's heap is 272 MiB and paris_rally peaked at 255 of it. Load it on the device and read the `Memory` lines.
   r_hongkong, apricot, newyork, nurburgring and r_deepforest draw as the desktop does in Vita3K.
