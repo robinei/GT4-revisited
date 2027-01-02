@@ -381,9 +381,9 @@ From a survey of what GT4 uses of the renderer (`render/` as called from `src/gt
 - **paris_rally is GPU-bound too:** `GT3R_GXM_SERIAL` puts its GPU at about 30 ms a frame, 22 of them the main view.
   Its main thread: main-view encode about 10 ms, lamp glows about 7, the wet road's and reflection's scenes about 6,
   the env cube about 2.
-- **Tsukuba's billboards** on the wall of the back straight show solid rainbow cells in Vita3K where the desktop has a
-  grey grid, with the exact shaders too and without palette animation: under investigation; not yet seen on a
-  device.
+- **Tsukuba's lit panels** showed rainbow cells in Vita3K: the road sheen's byte wrap, fed a hair below zero by a
+  fused multiply-add in psp2cgc's floor. Fixed (the byte from exact fractions); whether the SGX's multiply-add is
+  fused, and so whether a device ever showed it, is not known.
 
 ## To confirm on the device
 
