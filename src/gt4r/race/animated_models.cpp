@@ -2,6 +2,7 @@
 
 #include "base/log.h"
 #include "gt4r/formats/model/mdls.h"
+#include "gt4r/race/course_scene.h" // (kTightMemory)
 #include "render/deferred_uploads.h"
 
 #include <SDL3/SDL_cpuinfo.h>
@@ -12,8 +13,12 @@
 #include <future>
 #include <map>
 #include <set>
+#include <string_view>
 #include <system_error>
 #include <thread>
+#include <tuple>
+#include <type_traits>
+#include <unordered_map>
 
 namespace gt4r::race {
 
@@ -197,7 +202,87 @@ float as_f(u32 v) {
     return f;
 }
 
+// The lists of the shapes decoded so far, one of each (AnimatedModels::Shape): a list made again is the one there. `Bytes`:
+// lists of the same bytes are the same (floats: a -0 stays apart from a 0), else of equal elements.
+template <class T, bool Bytes = true>
+class Lists {
+public:
+    std::shared_ptr<const std::vector<T>> operator()(std::vector<T>&& v) {
+        if (v.empty()) return nullptr;
+        std::vector<std::shared_ptr<const std::vector<T>>>& same = by_hash_[hash(v)];
+        for (const auto& have : same)
+            if (equal(*have, v)) return have;
+        v.shrink_to_fit(); // (grown a vertex at a time)
+        return same.emplace_back(std::make_shared<const std::vector<T>>(std::move(v)));
+    }
+
+private:
+    static size_t hash(const std::vector<T>& v) {
+        if constexpr (Bytes)
+            return std::hash<std::string_view>{}(std::string_view(reinterpret_cast<const char*>(v.data()), v.size() * sizeof(T)));
+        else {
+            size_t h = v.size();
+            for (const T& x : v) h = h * 1000003u ^ std::hash<u32>{}(x.first_index ^ x.index_count * 31u ^ u32(x.texture) * 131u ^ x.flags * 7919u);
+            return h;
+        }
+    }
+    static bool equal(const std::vector<T>& a, const std::vector<T>& b) {
+        if constexpr (Bytes)
+            return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(T)) == 0;
+        else
+            return a == b;
+    }
+    std::unordered_map<size_t, std::vector<std::shared_ptr<const std::vector<T>>>> by_hash_;
+};
+
+using Shape = AnimatedModels::Shape;
+static_assert(sizeof(Shape::NormalUv) == 20 && sizeof(std::array<float, 3>) == 12 && sizeof(scene::Vertex) == 36);
+
+// The lists the shapes are split into as they are decoded.
+struct ShapeLists {
+    Lists<std::array<float, 3>> pos;
+    Lists<Shape::NormalUv> normal_uv;
+    Lists<u32> color, indices;
+    Lists<scene::Primitive, false> primitives;
+
+    Shape take(scene::Mesh&& m) {
+        Shape s;
+        const size_t n = m.vertices.size();
+        {
+            std::vector<std::array<float, 3>> p(n);
+            std::vector<Shape::NormalUv> nu(n);
+            std::vector<u32> c(n);
+            for (size_t i = 0; i < n; ++i) {
+                const scene::Vertex& v = m.vertices[i];
+                std::memcpy(p[i].data(), v.pos, 12), std::memcpy(nu[i].normal, v.normal, 12), std::memcpy(nu[i].uv, v.uv, 8);
+                c[i] = v.color;
+            }
+            std::vector<scene::Vertex>().swap(m.vertices);
+            s.pos = pos(std::move(p));
+            s.normal_uv = normal_uv(std::move(nu));
+            s.color = color(std::move(c));
+        }
+        s.indices = indices(std::move(m.indices));
+        s.primitives = primitives(std::move(m.primitives));
+        s.transform = m.transform, s.lod = m.lod, s.node = m.node;
+        return s;
+    }
+};
+
 } // namespace
+
+void AnimatedModels::Shape::vertices(scene::Vertex* out) const {
+    const size_t n = size();
+    if (!n) return;
+    const std::array<float, 3>* p = pos->data();
+    const NormalUv* nu = normal_uv->data();
+    const u32* c = color->data();
+    for (size_t i = 0; i < n; ++i) {
+        scene::Vertex& v = out[i];
+        std::memcpy(v.pos, p[i].data(), 12), std::memcpy(v.normal, nu[i].normal, 12), std::memcpy(v.uv, nu[i].uv, 8);
+        v.color = c[i];
+    }
+}
 
 AnimatedModels::AnimatedModels(ByteSpan set, float color_scale, const gt3r::gtm1::Options& decode, const std::atomic<bool>* beside) {
     if (!mdls::is_mdls(set)) return;
@@ -248,7 +333,7 @@ AnimatedModels::AnimatedModels(ByteSpan set, float color_scale, const gt3r::gtm1
         int end = 0; // the end of the blend: every weight without one of its own
         std::vector<std::pair<u32, u32>> registers;
         std::vector<std::pair<u16, float>> weights;
-        scene::Mesh* out = nullptr;
+        Shape* out = nullptr;
     };
     struct Batch {
         bool alone = false; // (a program that calls other models' needs them)
@@ -299,10 +384,10 @@ AnimatedModels::AnimatedModels(ByteSpan set, float color_scale, const gt3r::gtm1
             }
     }
     // The models in layers: the model with every switch at its first case, then each layer's cases at both ends.
-    std::map<const Animated*, scene::Mesh> bases;
+    std::map<const Animated*, Shape> bases;
     for (Animated& a : models_) {
         if (a.layers.empty()) continue;
-        const auto one = [&](size_t layer, int k, float end, scene::Mesh& out) {
+        const auto one = [&](size_t layer, int k, float end, Shape& out) {
             Decode d;
             d.model = &a, d.out = &out;
             for (size_t l = 0; l < a.layers.size(); ++l) {
@@ -347,6 +432,7 @@ AnimatedModels::AnimatedModels(ByteSpan set, float color_scale, const gt3r::gtm1
                 if (d.alpha_mode == 0x48) out.adds.insert(model);
         return out;
     };
+    ShapeLists lists;
     const auto store = [&](const Batch& b, Built built) {
         // Its pictures into the one list every pose draws with.
         std::vector<int> to(built.model.textures.size(), -1);
@@ -370,17 +456,17 @@ AnimatedModels::AnimatedModels(ByteSpan set, float color_scale, const gt3r::gtm1
                 prim.texture = at;
             }
             mesh.node = int(model);
-            mesh.name = "node" + std::to_string(model);
             ++meshes;
-            *d.out = std::move(mesh);
+            *d.out = lists.take(std::move(mesh));
         }
     };
     try {
         // The batches on a few threads, stored in their order.
-        const size_t ahead = std::clamp<size_t>(std::thread::hardware_concurrency() / 4, 1, 3);
+        // With tight memory one at a time: each holds the set converted again, and its shapes whole until they are stored.
+        const size_t ahead = kTightMemory ? 0 : std::clamp<size_t>(std::thread::hardware_concurrency() / 4, 1, 3);
         std::vector<std::future<Built>> made(batches.size());
         for (size_t i = 0; i < batches.size(); ++i) {
-            for (size_t k = i; k < batches.size() && k <= i + ahead - (beside && *beside ? 1 : 0); ++k)
+            for (size_t k = i; k < batches.size() && k <= i + ahead - (ahead && beside && *beside ? 1 : 0); ++k)
                 if (!made[k].valid()) made[k] = std::async([&build, &b = batches[k]] { return build(b); });
             store(batches[i], made[i].get());
         }
@@ -390,11 +476,11 @@ AnimatedModels::AnimatedModels(ByteSpan set, float color_scale, const gt3r::gtm1
                     for (Key& key : a.keys) key.second = key.first;
                 continue;
             }
-            scene::Mesh& base = bases[&a];
+            Shape& base = bases[&a];
             for (Layer& l : a.layers)
                 for (Key& key : l.keys)
-                    for (scene::Mesh* m : {&key.first, &key.second})
-                        if (m->vertices.size() != base.vertices.size() || m->indices.size() != base.indices.size()) *m = base;
+                    for (Shape* m : {&key.first, &key.second})
+                        if (m->size() != base.size() || m->index_count() != base.index_count()) *m = base;
             a.keys[0].first = a.keys[0].second = std::move(base);
         }
     } catch (const std::exception& e) {
@@ -406,19 +492,23 @@ AnimatedModels::AnimatedModels(ByteSpan set, float color_scale, const gt3r::gtm1
     // Precompute sanitized indices, conservative bounding spheres (covering both ends of the morph
     // and any layers), and conservative minimum vertex alphas once at load time.
     const size_t tex_count = textures_.textures.size();
+    // (The clean lists of one shape's indices and primitives are those of every shape with the same.)
+    std::map<std::tuple<const void*, const void*, u32>, std::pair<std::shared_ptr<const std::vector<u32>>, std::shared_ptr<const std::vector<scene::Primitive>>>> cleaned;
+    Lists<u32> clean_indices;
+    Lists<scene::Primitive, false> clean_primitives;
     for (Animated& a : models_) {
         float layer_pad = 0.0f;
         for (const Layer& l : a.layers) {
             for (const Key& lk : l.keys) {
-                const auto& base = a.keys[0].first.vertices;
-                for (const scene::Mesh* m : {&lk.first, &lk.second}) {
+                const Shape& base = a.keys[0].first;
+                for (const Shape* m : {&lk.first, &lk.second}) {
                     float md2 = 0.0f;
                     for (size_t v = 0; v < base.size(); ++v) {
-                        const float dx = m->vertices[v].pos[0] - base[v].pos[0];
-                        const float dy = m->vertices[v].pos[1] - base[v].pos[1];
-                        const float dz = m->vertices[v].pos[2] - base[v].pos[2];
+                        const float dx = (*m->pos)[v][0] - (*base.pos)[v][0];
+                        const float dy = (*m->pos)[v][1] - (*base.pos)[v][1];
+                        const float dz = (*m->pos)[v][2] - (*base.pos)[v][2];
                         md2 = std::max(md2, dx * dx + dy * dy + dz * dz);
-                        if (((m->vertices[v].color ^ base[v].color) & 0xFF000000u) != 0) a.alpha_anim = true;
+                        if ((((*m->color)[v] ^ (*base.color)[v]) & 0xFF000000u) != 0) a.alpha_anim = true;
                     }
                     layer_pad += md2 > 0.0f ? std::sqrt(md2) : 0.0f;
                 }
@@ -426,61 +516,76 @@ AnimatedModels::AnimatedModels(ByteSpan set, float color_scale, const gt3r::gtm1
         }
         for (size_t ki = 0; ki < a.keys.size(); ++ki) {
             Key& key = a.keys[ki];
-            if (key.first.vertices.size() != key.second.vertices.size() || key.first.indices.size() != key.second.indices.size())
-                key.second = key.first;
+            if (key.first.size() != key.second.size() || key.first.index_count() != key.second.index_count()) key.second = key.first;
             float max_d2 = 0.0f;
-            for (size_t v = 0; v < key.first.vertices.size(); ++v) {
-                const scene::Vertex &f = key.first.vertices[v], &t = key.second.vertices[v];
-                const float dx = t.pos[0] - f.pos[0], dy = t.pos[1] - f.pos[1], dz = t.pos[2] - f.pos[2];
+            for (size_t v = 0; v < key.first.size(); ++v) {
+                const std::array<float, 3>&f = (*key.first.pos)[v], &t = (*key.second.pos)[v];
+                const float dx = t[0] - f[0], dy = t[1] - f[1], dz = t[2] - f[2];
                 const float d2 = dx * dx + dy * dy + dz * dz;
                 if (d2 > max_d2) max_d2 = d2;
-                if (((f.color ^ t.color) & 0xFF000000u) != 0) a.alpha_anim = true;
+                if ((((*key.first.color)[v] ^ (*key.second.color)[v]) & 0xFF000000u) != 0) a.alpha_anim = true;
             }
             const float pad = (max_d2 > 0.0f ? std::sqrt(max_d2) : 0.0f) + layer_pad;
-            const scene::Mesh& m = key.first;
-            const u32 nv = u32(m.vertices.size());
+            const Shape& m = key.first;
+            const u32 nv = u32(m.size());
+            static const std::vector<std::array<float, 3>> kNoPos;
+            static const std::vector<u32> kNone;
+            static const std::vector<scene::Primitive> kNoPrimitives;
+            const std::vector<std::array<float, 3>>& pos = m.pos ? *m.pos : kNoPos;
+            const std::vector<u32>& colors = m.color ? *m.color : kNone;
+            const std::vector<u32>& indices = m.indices ? *m.indices : kNone;
             if (nv > 0) {
                 float lo[3], hi[3];
-                for (int k = 0; k < 3; ++k) lo[k] = hi[k] = m.vertices[0].pos[k];
-                for (const scene::Vertex& v : m.vertices)
-                    for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], v.pos[k]), hi[k] = std::max(hi[k], v.pos[k]);
+                for (int k = 0; k < 3; ++k) lo[k] = hi[k] = pos[0][k];
+                for (const std::array<float, 3>& v : pos)
+                    for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], v[k]), hi[k] = std::max(hi[k], v[k]);
                 key.center = {(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f};
                 float r2 = 0.0f;
-                for (const scene::Vertex& v : m.vertices) {
-                    const float dx = v.pos[0] - key.center.x, dy = v.pos[1] - key.center.y, dz = v.pos[2] - key.center.z;
+                for (const std::array<float, 3>& v : pos) {
+                    const float dx = v[0] - key.center.x, dy = v[1] - key.center.y, dz = v[2] - key.center.z;
                     r2 = std::max(r2, dx * dx + dy * dy + dz * dz);
                 }
                 key.radius = std::sqrt(r2) + pad;
             }
-            for (const scene::Primitive& p : m.primitives) {
-                scene::Primitive q = p;
-                q.first_index = u32(key.clean_indices.size());
-                const u32 end = std::min<u32>(p.first_index + p.index_count, u32(m.indices.size()));
-                const u32 tri_end = p.first_index + (end > p.first_index ? (end - p.first_index) / 3 * 3 : 0);
-                for (u32 i = p.first_index; i < tri_end; i += 3) {
-                    const u32 i0 = m.indices[i], i1 = m.indices[i + 1], i2 = m.indices[i + 2];
-                    if (i0 >= nv || i1 >= nv || i2 >= nv) continue;
-                    key.clean_indices.insert(key.clean_indices.end(), {i0, i1, i2});
+            // The triangles whose vertices there are, by primitive (those of a shape's lists made once).
+            auto& [clean_idx, clean_prims] = cleaned[{m.indices.get(), m.primitives.get(), nv}];
+            if (m.indices || m.primitives) {
+                if (!clean_idx && !clean_prims) {
+                    std::vector<u32> ci;
+                    std::vector<scene::Primitive> cp;
+                    for (const scene::Primitive& p : m.primitives ? *m.primitives : kNoPrimitives) {
+                        scene::Primitive q = p;
+                        q.first_index = u32(ci.size());
+                        const u32 end = std::min<u32>(p.first_index + p.index_count, u32(indices.size()));
+                        const u32 tri_end = p.first_index + (end > p.first_index ? (end - p.first_index) / 3 * 3 : 0);
+                        for (u32 i = p.first_index; i < tri_end; i += 3) {
+                            const u32 i0 = indices[i], i1 = indices[i + 1], i2 = indices[i + 2];
+                            if (i0 >= nv || i1 >= nv || i2 >= nv) continue;
+                            ci.insert(ci.end(), {i0, i1, i2});
+                        }
+                        q.index_count = u32(ci.size()) - q.first_index;
+                        if (q.texture >= int(tex_count)) q.texture = -1;
+                        if (q.index_count) cp.push_back(q);
+                    }
+                    clean_idx = clean_indices(std::move(ci)), clean_prims = clean_primitives(std::move(cp));
                 }
-                q.index_count = u32(key.clean_indices.size()) - q.first_index;
-                if (q.texture >= int(tex_count)) q.texture = -1;
-                if (!q.index_count) continue;
-                key.clean_primitives.push_back(q);
-                const u32* idx = key.clean_indices.data() + q.first_index;
+                key.clean_indices = clean_idx, key.clean_primitives = clean_prims;
+            }
+            for (const scene::Primitive& q : key.clean_primitives ? *key.clean_primitives : kNoPrimitives) {
+                const u32* idx = key.clean_indices->data() + q.first_index;
                 float lo[3], hi[3];
-                for (int k = 0; k < 3; ++k) lo[k] = hi[k] = m.vertices[idx[0]].pos[k];
+                for (int k = 0; k < 3; ++k) lo[k] = hi[k] = pos[idx[0]][k];
                 for (u32 i = 0; i < q.index_count; ++i)
-                    for (int k = 0; k < 3; ++k)
-                        lo[k] = std::min(lo[k], m.vertices[idx[i]].pos[k]), hi[k] = std::max(hi[k], m.vertices[idx[i]].pos[k]);
+                    for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], pos[idx[i]][k]), hi[k] = std::max(hi[k], pos[idx[i]][k]);
                 gt3r::render::GpuModel::MeshInfo::Sphere sp;
                 sp.center = {(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f};
                 float r2 = 0.0f;
                 u8 min_a = a.alpha_anim ? u8(0) : u8(255);
                 for (u32 i = 0; i < q.index_count; ++i) {
-                    const scene::Vertex& vtx = m.vertices[idx[i]];
-                    const float dx = vtx.pos[0] - sp.center.x, dy = vtx.pos[1] - sp.center.y, dz = vtx.pos[2] - sp.center.z;
+                    const std::array<float, 3>& vp = pos[idx[i]];
+                    const float dx = vp[0] - sp.center.x, dy = vp[1] - sp.center.y, dz = vp[2] - sp.center.z;
                     r2 = std::max(r2, dx * dx + dy * dy + dz * dz);
-                    if (!a.alpha_anim) min_a = std::min(min_a, u8(vtx.color >> 24));
+                    if (!a.alpha_anim) min_a = std::min(min_a, u8(colors[idx[i]] >> 24));
                 }
                 sp.radius = std::sqrt(r2) + pad;
                 key.primitive_spheres.push_back(sp);
@@ -619,7 +724,7 @@ void AnimatedModels::pose(std::span<const CarState> cars) {
             if (k < 0 || kb < 0 || kb >= a.cases2 || size_t(k) >= a.keys.size() / size_t(a.cases2)) continue;
             k = k * a.cases2 + kb;
         }
-        if (k < 0 || size_t(k) >= a.keys.size() || a.keys[size_t(k)].first.vertices.empty()) continue;
+        if (k < 0 || size_t(k) >= a.keys.size() || a.keys[size_t(k)].first.size() == 0) continue;
         p.key = k;
         p.weight = a.layers.empty() ? weight(a.weight_cell) : 0.0f;
         p.layers.clear();
@@ -637,12 +742,20 @@ void AnimatedModels::build(std::vector<scene::Mesh>& out, std::span<const u8> wa
         const Pose& p = poses_[i];
         if (p.key < 0 || (!wanted.empty() && (a.model >= wanted.size() || !wanted[a.model]))) continue;
         const Key& key = a.keys[size_t(p.key)];
-        scene::Mesh mesh = key.first;
+        scene::Mesh mesh;
+        mesh.name = "node" + std::to_string(a.model);
+        mesh.lod = key.first.lod, mesh.node = key.first.node, mesh.transform = key.first.transform;
+        mesh.vertices.resize(key.first.size());
+        key.first.vertices(mesh.vertices.data());
+        if (key.first.indices) mesh.indices = *key.first.indices;
+        if (key.first.primitives) mesh.primitives = *key.first.primitives;
+        std::vector<scene::Vertex> from_vertices(mesh.vertices.size()), end_vertices(mesh.vertices.size());
         // Vertex by vertex from `from` toward what it is at `end`, by the weight.
-        auto toward = [&](const scene::Mesh& from_mesh, const scene::Mesh& end, float w) {
+        auto toward = [&](const Shape& from_shape, const Shape& end_shape, float w) {
+            from_shape.vertices(from_vertices.data()), end_shape.vertices(end_vertices.data());
             for (size_t v = 0; v < mesh.vertices.size(); ++v) {
                 scene::Vertex& vx = mesh.vertices[v];
-                const scene::Vertex &from = from_mesh.vertices[v], &to = end.vertices[v];
+                const scene::Vertex &from = from_vertices[v], &to = end_vertices[v];
                 for (int j = 0; j < 3; ++j) vx.pos[j] += (to.pos[j] - from.pos[j]) * w, vx.normal[j] += (to.normal[j] - from.normal[j]) * w;
                 for (int j = 0; j < 2; ++j) vx.uv[j] += (to.uv[j] - from.uv[j]) * w;
                 if (from.color == to.color) continue;
@@ -689,8 +802,8 @@ void AnimatedModels::build_gpu_fast(std::span<const u8> wanted, std::vector<scen
         const Pose& p = poses_[i];
         if (p.key < 0 || (!wanted.empty() && (a.model >= wanted.size() || !wanted[a.model]))) continue;
         const Key& key = a.keys[size_t(p.key)];
-        total_verts += key.first.vertices.size();
-        total_indices += key.clean_indices.size();
+        total_verts += key.first.size();
+        total_indices += key.clean_index_count();
         if (same_topo) {
             const size_t m = mesh_count;
             if (m >= cache.keys.size() || cache.keys[m].first != u32(i) || cache.keys[m].second != p.key) {
@@ -724,32 +837,35 @@ void AnimatedModels::build_gpu_fast(std::span<const u8> wanted, std::vector<scen
         return std::sqrt(s2);
     };
     auto fill_verts = [&](scene::Vertex* dst, const Animated& a, const Pose& p, const Key& key) {
-        const size_t nv = key.first.vertices.size();
-        const scene::Vertex* f0 = key.first.vertices.data();
+        const size_t nv = key.first.size();
         if (a.layers.empty() && p.weight <= 0.0f) {
-            std::memcpy(dst, f0, nv * sizeof(scene::Vertex));
+            key.first.vertices(dst);
         } else if (a.layers.empty() && p.weight >= 1.0f) {
-            std::memcpy(dst, key.second.vertices.data(), nv * sizeof(scene::Vertex));
+            key.second.vertices(dst);
         } else {
-            std::memcpy(dst, f0, nv * sizeof(scene::Vertex));
-            auto toward = [&](const scene::Mesh& from_mesh, const scene::Mesh& end, float w) {
-                const scene::Vertex* from = from_mesh.vertices.data();
-                const scene::Vertex* to = end.vertices.data();
+            key.first.vertices(dst);
+            auto toward = [&](const Shape& from_shape, const Shape& end, float w) {
+                const std::array<float, 3>* from_pos = from_shape.pos->data();
+                const std::array<float, 3>* to_pos = end.pos->data();
+                const Shape::NormalUv* from_nu = from_shape.normal_uv->data();
+                const Shape::NormalUv* to_nu = end.normal_uv->data();
+                const u32* from_color = from_shape.color->data();
+                const u32* to_color = end.color->data();
                 for (size_t v = 0; v < nv; ++v) {
                     scene::Vertex& vx = dst[v];
-                    vx.pos[0] += (to[v].pos[0] - from[v].pos[0]) * w;
-                    vx.pos[1] += (to[v].pos[1] - from[v].pos[1]) * w;
-                    vx.pos[2] += (to[v].pos[2] - from[v].pos[2]) * w;
-                    vx.normal[0] += (to[v].normal[0] - from[v].normal[0]) * w;
-                    vx.normal[1] += (to[v].normal[1] - from[v].normal[1]) * w;
-                    vx.normal[2] += (to[v].normal[2] - from[v].normal[2]) * w;
-                    vx.uv[0] += (to[v].uv[0] - from[v].uv[0]) * w;
-                    vx.uv[1] += (to[v].uv[1] - from[v].uv[1]) * w;
-                    if (from[v].color != to[v].color) {
+                    vx.pos[0] += (to_pos[v][0] - from_pos[v][0]) * w;
+                    vx.pos[1] += (to_pos[v][1] - from_pos[v][1]) * w;
+                    vx.pos[2] += (to_pos[v][2] - from_pos[v][2]) * w;
+                    vx.normal[0] += (to_nu[v].normal[0] - from_nu[v].normal[0]) * w;
+                    vx.normal[1] += (to_nu[v].normal[1] - from_nu[v].normal[1]) * w;
+                    vx.normal[2] += (to_nu[v].normal[2] - from_nu[v].normal[2]) * w;
+                    vx.uv[0] += (to_nu[v].uv[0] - from_nu[v].uv[0]) * w;
+                    vx.uv[1] += (to_nu[v].uv[1] - from_nu[v].uv[1]) * w;
+                    if (from_color[v] != to_color[v]) {
                         u32 color = 0;
                         for (int j = 0; j < 32; j += 8) {
                             const float c = float((vx.color >> j) & 0xFF) +
-                                            (float((to[v].color >> j) & 0xFF) - float((from[v].color >> j) & 0xFF)) * w;
+                                            (float((to_color[v] >> j) & 0xFF) - float((from_color[v] >> j) & 0xFF)) * w;
                             color |= u32(std::clamp(std::lround(c), 0L, 255L)) << j;
                         }
                         vx.color = color;
@@ -792,7 +908,7 @@ void AnimatedModels::build_gpu_fast(std::span<const u8> wanted, std::vector<scen
             if (p.key < 0 || (!wanted.empty() && (a.model >= wanted.size() || !wanted[a.model]))) continue;
             const Key& key = a.keys[size_t(p.key)];
             fill_verts(vdst, a, p, key);
-            vdst += key.first.vertices.size();
+            vdst += key.first.size();
             cache.weights[mi] = p.weight;
             cache.layers[mi] = p.layers;
             if (!a.moves.empty()) {
@@ -831,17 +947,17 @@ void AnimatedModels::build_gpu_fast(std::span<const u8> wanted, std::vector<scen
         const Pose& p = poses_[i];
         if (p.key < 0 || (!wanted.empty() && (a.model >= wanted.size() || !wanted[a.model]))) continue;
         const Key& key = a.keys[size_t(p.key)];
-        const size_t nv = key.first.vertices.size();
-        const size_t ni = key.clean_indices.size();
+        const size_t nv = key.first.size();
+        const size_t ni = key.clean_index_count();
         fill_verts(vdst, a, p, key);
-        if (ni) std::memcpy(idst, key.clean_indices.data(), ni * sizeof(u32));
+        if (ni) std::memcpy(idst, key.clean_indices->data(), ni * sizeof(u32));
         gt3r::render::GpuModel::MeshInfo info;
         info.transform = gt3r::render::Mat4::from(key.first.transform);
         info.lod = key.first.lod;
         info.node = key.first.node;
         info.vertex_offset = s32(voff);
         info.index_offset = ioff;
-        info.primitives = key.clean_primitives;
+        if (key.clean_primitives) info.primitives = *key.clean_primitives;
         info.primitive_min_alpha = key.primitive_min_alpha;
         if (!a.moves.empty()) {
             const float sc = move_scale(p.move);

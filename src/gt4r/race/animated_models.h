@@ -31,14 +31,36 @@ public:
         u8 op = 0;
         int cell = -1;
     };
+    // A decoded shape (a scene::Mesh) as it is kept: its vertices' positions, their normals and texture coordinates, their
+    // colors, its indices and its primitives apart, each shared with every other shape of the set that has the same. A
+    // crowd's people repeat their frames (a blend's end is the next one's start), and their frames move the vertices but
+    // change little else: Grand Canyon's 478 people took some 250 MiB as whole meshes, and a few tens of MiB so.
+    struct Shape {
+        struct NormalUv {
+            float normal[3];
+            float uv[2];
+        };
+        std::shared_ptr<const std::vector<std::array<float, 3>>> pos; // (null: no vertices; so for each list)
+        std::shared_ptr<const std::vector<NormalUv>> normal_uv;
+        std::shared_ptr<const std::vector<u32>> color;
+        std::shared_ptr<const std::vector<u32>> indices;
+        std::shared_ptr<const std::vector<gt3r::scene::Primitive>> primitives;
+        std::array<float, 16> transform{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        int lod = 0, node = -1;
+        size_t size() const { return pos ? pos->size() : 0; }
+        size_t index_count() const { return indices ? indices->size() : 0; }
+        // Its vertices as decoded, size() of them.
+        void vertices(gt3r::scene::Vertex* out) const;
+    };
     struct Key {
-        gt3r::scene::Mesh first, second; // the ends of the blend (the same shape when it has one end)
+        Shape first, second; // the ends of the blend (the same shape when it has one end)
         gt3r::render::Vec3 center{};
         float radius = 0;
         std::vector<gt3r::render::GpuModel::MeshInfo::Sphere> primitive_spheres;
         std::vector<u8> primitive_min_alpha;
-        std::vector<u32> clean_indices;
-        std::vector<gt3r::scene::Primitive> clean_primitives;
+        std::shared_ptr<const std::vector<u32>> clean_indices; // (shared as a Shape's lists are)
+        std::shared_ptr<const std::vector<gt3r::scene::Primitive>> clean_primitives;
+        size_t clean_index_count() const { return clean_indices ? clean_indices->size() : 0; }
     };
     // A layer of a model: a key shape and a blend of its own (a sky's aeroplane and its trail: each case the pair of shapes the weight is between).
     struct Layer {
