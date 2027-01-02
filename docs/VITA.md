@@ -409,6 +409,9 @@ What Vita3K cannot settle, to check on a real Vita (and strike off here):
   render) after the text layouts are kept.
 - **The race's opening** with the backdrop and alpha-fail changes (4e013004): `Drive: frame interval` in the
   opening run (keys `wait900,cross,wait300,…`, shot at 1250) was 23.6 ms before.
+- **Grand Canyon's memory.** In Vita3K (a 209 MiB heap there) its race fails to load with `std::bad_alloc`; the
+  device's heap is 272 MiB and paris_rally peaked at 255 of it. Load it on the device and read the `Memory` lines.
+  r_hongkong, apricot, newyork, nurburgring and r_deepforest draw as the desktop does in Vita3K.
 - **Where the race frame goes.** The `Frames:` lines in a race at 444 MHz: update (race steps), scene setup and draw
   (CPU), and present (waiting on the GPU or the display) say which side to work on.
 
