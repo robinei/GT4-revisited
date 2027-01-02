@@ -371,9 +371,13 @@ From a survey of what GT4 uses of the renderer (`render/` as called from `src/gt
   seconds are slow (12 fps while its pictures load).
 - **Per-car work of the race step on helper threads** (`GT4R_SIM_HELPERS=1` or `2`, a bit-identical diff) changed
   nothing on the device: a step is about 2.4 ms a frame with native floats. Not merged.
-- **Recording scenes on other cores** (GXM deferred contexts, `GT3R_GXM_THREADS`) ran in Vita3K (8 lists a frame,
-  pictures right) but froze a real Vita at the first race frame: no log after it, no dump, the device off the network
-  until restarted. Not merged; the diff is being reviewed against libgxm's rules.
+- **Recording scenes on other cores** (GXM deferred contexts, `GT3R_GXM_THREADS=2`, off by default). A first version
+  froze a real Vita at the first race frame: lists were recorded into a frame's slice of the ring before the frame
+  began, and its start then handed the same memory out again (Vita3K keeps lists in host memory, so it never showed).
+  Fixed (4a6048cf); not yet run on a device. Bring it up in stages, each with `GT3R_GXM_SERIAL=1` and
+  `GT3R_GXM_THREADS_LOG=40` so the last line names a list that does not finish: `GT3R_GXM_RECORD=1` (cube faces),
+  then `3` (the offscreen scenes), then `7` (the view), then without SERIAL for the timing. Stop at a warning naming
+  frame memory outside a frame, a list not this frame's, or `sceGxmExecuteCommandList`.
 - **paris_rally is GPU-bound too:** `GT3R_GXM_SERIAL` puts its GPU at about 30 ms a frame, 22 of them the main view.
   Its main thread: main-view encode about 10 ms, lamp glows about 7, the wet road's and reflection's scenes about 6,
   the env cube about 2.
