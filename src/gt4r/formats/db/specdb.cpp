@@ -22,13 +22,14 @@ namespace {
 struct Bits {
     ByteSpan d;
     size_t pos; // in bits
+    // The next `n` bits (n <= 24), the first in bit 0; bits past the end read as 0.
     u32 peek(u32 n) const {
-        u32 v = 0;
-        for (u32 i = 0; i < n; ++i) {
-            const size_t p = pos + i;
-            if (p / 8 < d.size()) v |= u32((d[p / 8] >> (p & 7)) & 1) << i;
-        }
-        return v;
+        const size_t at = pos / 8;
+        u32 w = 0;
+        if (at + 4 <= d.size()) w = u32(d[at]) | u32(d[at + 1]) << 8 | u32(d[at + 2]) << 16 | u32(d[at + 3]) << 24;
+        else
+            for (size_t i = 0; at + i < d.size() && i < 4; ++i) w |= u32(d[at + i]) << (8 * i);
+        return (w >> (pos & 7)) & ((1u << n) - 1);
     }
 };
 
@@ -484,13 +485,25 @@ std::optional<Bytes> SpecDb::race_file(u32 race_row) {
     return read_(folder_ + name);
 }
 
+std::string SpecDb::table_file(const std::string& name) const { return folder_ + (prologue_ ? prologue::file_name(name) : name) + ".dbt"; }
+
+void SpecDb::give_read_table(ReadTable t) {
+    if (tables_.count(t.name) || t.file != table_file(t.name)) return;
+    std::string name = t.name;
+    given_tables_.insert_or_assign(std::move(name), std::move(t));
+}
+
 const Table* SpecDb::table(const std::string& name) {
     prepare_mods();
     auto it = tables_.find(name);
     if (it == tables_.end()) {
         std::optional<Table> t;
-        const std::string file_name = prologue_ ? prologue::file_name(name) : name;
-        if (const std::optional<Bytes> file = read_(folder_ + file_name + ".dbt")) t = Table::parse(*file);
+        const std::string file = table_file(name);
+        if (const auto given = given_tables_.find(name); given != given_tables_.end()) {
+            t = std::move(given->second.table);
+            given_tables_.erase(given);
+        } else if (const std::optional<Bytes> bytes = read_(file)) t = Table::parse(*bytes);
+        if (keep_read_) read_tables_.push_back({name, file, t});
         if (t && prologue_) t = prologue::to_gt4(name, *t, *this);
         if (t && mods_) mods_->extend(name, *t);
         if (t && wheels_) wheels_->extend(name, *t);

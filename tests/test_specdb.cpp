@@ -5,6 +5,7 @@
 #include "gt4r/formats/db/specdb.h"
 #include "gt4r/menu/project.h"
 
+#include <algorithm>
 #include <cstring>
 
 using namespace gt4r;
@@ -146,6 +147,44 @@ TEST(disc_database_reads) {
         bool amalfi = false;
         for (const db::CourseEntry& c : sdb.courses()) amalfi |= c.label == "capri" && c.name == "Amalfi";
         CHECK(amalfi);
+    }
+}
+
+// Tables read by one database and handed to another (the menus' showroom figures worked out on a helper thread): the same
+// rows as its own reading; a table it has read already, or one handed over from another file, is left alone.
+TEST(disc_database_takes_tables_read_elsewhere) {
+    if (test::reference_discs().empty()) SKIP("set GT4R_DISC");
+    for (const auto& disc : test::reference_discs()) {
+        if (disc->info().game != Game::GT4) continue;
+        gt3r::Volume* vol = &disc->volume();
+        size_t reads = 0;
+        const db::SpecDb::Reader read = [vol, &reads](const std::string& path) -> std::optional<Bytes> {
+            reads += path.ends_with(".dbt");
+            const gt3r::Volume::Entry* e = vol->find(path);
+            return e ? std::optional<Bytes>(vol->read(*e)) : std::nullopt;
+        };
+        const auto list = [vol](const std::string& dir) { return vol->list_dir(dir); };
+        db::SpecDb helper(read, list), menus(read, list), own(read, list);
+        helper.keep_read_tables();
+        const std::vector<std::string> names = helper.table_names();
+        CHECK(names.size() > 2);
+        for (const std::string& name : names) helper.table(name);
+        std::vector<db::SpecDb::ReadTable> taken = helper.take_read_tables();
+        CHECK(taken.size() == names.size() && helper.take_read_tables().empty());
+        menus.table(names[0]); // (read already: what is handed over is dropped)
+        taken[1].file += ".elsewhere";
+        for (db::SpecDb::ReadTable& t : taken) menus.give_read_table(std::move(t));
+        reads = 0;
+        for (const std::string& name : names) menus.table(name);
+        CHECK(reads == 1); // (the one handed over from another file, read again from its own)
+        bool same = true;
+        for (const std::string& name : names) {
+            const db::Table* a = menus.table(name);
+            const db::Table* b = own.table(name);
+            same &= !a == !b && (!a || (a->ids() == b->ids() && a->row_size() == b->row_size()));
+            for (size_t i = 0; a && b && same && i < a->size(); ++i) same = std::ranges::equal(a->row_at(i), b->row_at(i));
+        }
+        CHECK(same);
     }
 }
 

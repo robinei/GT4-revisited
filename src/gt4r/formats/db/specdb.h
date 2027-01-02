@@ -15,6 +15,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace gt4r::campaign { struct Resolved; }
@@ -123,6 +124,16 @@ public:
     std::vector<std::string> table_names() const { return names_; }
     // A table, its labels, a pool; null when the set has none by that name.
     const Table* table(const std::string& name);
+    // Tables' files read on another thread, by another SpecDb over the same files: kept by it as it reads them
+    // (keep_read_tables), taken, and handed to this one, which then reads none of those files again (table() still adds the
+    // mods' rows to them). Each is the table's name, its file and what Table::parse made of it (none: there is no file).
+    struct ReadTable {
+        std::string name, file;
+        std::optional<Table> table;
+    };
+    void keep_read_tables() { keep_read_ = true; }
+    std::vector<ReadTable> take_read_tables() { return std::exchange(read_tables_, {}); }
+    void give_read_table(ReadTable t); // (dropped when this one has read it, or reads it from another file)
     const Labels* labels(const std::string& name);
     // The label of row `id` of a table; empty when it has none.
     std::string label_of(const std::string& table, u32 id);
@@ -231,6 +242,10 @@ private:
     bool prologue_ = false;
     std::vector<std::string> names_;
     std::map<std::string, std::optional<Table>> tables_;
+    std::string table_file(const std::string& name) const;
+    bool keep_read_ = false;
+    std::vector<ReadTable> read_tables_;             // (keep_read_tables)
+    std::map<std::string, ReadTable> given_tables_; // by name (give_read_table)
     std::map<std::string, std::optional<Labels>> labels_;
     std::map<std::string, std::optional<Strings>> strings_;
     std::map<int, std::string> makers_, tuners_, countries_;
